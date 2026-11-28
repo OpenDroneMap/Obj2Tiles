@@ -124,6 +124,7 @@ namespace Obj2Tiles
 
             opts.Output = Path.GetFullPath(opts.Output);
             opts.Input = Path.GetFullPath(opts.Input);
+            InputReport.Strict = opts.Strict;
 
             // The output can be a loose folder tree or a single .3tz 3D Tiles Archive. The archive form is
             // selected by a .3tz extension on the output path or by the explicit --3tz flag; in that case the
@@ -357,6 +358,9 @@ namespace Obj2Tiles
             }
             finally
             {
+                if (InputReport.Summary is { } warnings)
+                    Console.WriteLine(warnings);
+
                 Console.WriteLine();
                 var outcome = Environment.ExitCode == 0 ? "completed" : "failed";
                 Console.WriteLine(" => Pipeline {0} in {1}", outcome, swg.Elapsed);

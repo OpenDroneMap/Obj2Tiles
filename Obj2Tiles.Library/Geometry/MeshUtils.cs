@@ -27,6 +27,8 @@ public class MeshUtils
         var materialsDict = new Dictionary<string, int>();
         var currentMaterial = NoMaterial;
         var deps = new List<string>();
+        // Normals are not used, only counted, so a face's normal index means here what it means to the decimation.
+        var normals = 0;
 
         while (reader.Read())
         {
@@ -37,26 +39,26 @@ public class MeshUtils
                 case "v":
                     reader.Require(3, "coordinates");
                     vertices.Add(new Vertex3(
-                        double.Parse(segs[1], CultureInfo.InvariantCulture),
-                        double.Parse(segs[2], CultureInfo.InvariantCulture),
-                        double.Parse(segs[3], CultureInfo.InvariantCulture)));
+                        reader.Number(1),
+                        reader.Number(2),
+                        reader.Number(3)));
 
                     if (segs.Length >= 7)
                     {
                         // A vertex without a colour in a model with vertex colours is white, as in the decimation.
                         vertexColors.PadTo(vertices.Count - 1, White);
                         vertexColors.Add(new RGB(
-                            double.Parse(segs[4], CultureInfo.InvariantCulture),
-                            double.Parse(segs[5], CultureInfo.InvariantCulture),
-                            double.Parse(segs[6], CultureInfo.InvariantCulture)));
+                            reader.Number(4),
+                            reader.Number(5),
+                            reader.Number(6)));
                     }
                     break;
                 case "vt":
                     reader.Require(2, "numbers");
 
                     var vtx = new Vertex2(
-                        double.Parse(segs[1], CultureInfo.InvariantCulture),
-                        double.Parse(segs[2], CultureInfo.InvariantCulture));
+                        reader.Number(1),
+                        reader.Number(2));
 
                     // Wrap UV coordinates to [0, 1] range for mirroring/UDIM workflows (Issue #35).
                     // Only wrap values that are meaningfully outside [0,1] - a genuine UDIM/mirror
@@ -74,8 +76,9 @@ public class MeshUtils
 
                     textureVertices.Add(vtx);
                     break;
-                case "vn" when segs.Length >= 4:
-                    // Skipping normals (recognized but not used)
+                case "vn":
+                    reader.Require(3, "numbers");
+                    normals++;
                     break;
                 case "usemtl" when segs.Length >= 2:
                 {
@@ -87,8 +90,7 @@ public class MeshUtils
                 }
                 case "f":
                 {
-                    // Normals are not read, so none is counted: the corners leave theirs out.
-                    var corners = reader.Corners(vertices.Count, textureVertices.Count, 0);
+                    var corners = reader.Corners(vertices.Count, textureVertices.Count, normals);
 
                     // A face is textured when every corner has texture coordinates. A triangle without them at some
                     // corner is untextured; for a larger face that mix is refused, as it always was.

@@ -331,9 +331,9 @@ namespace Obj2Tiles.Stages.Model
                     {
                         reader.Require(3, "coordinates");
 
-                        double.TryParse(lineSplit[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var x);
-                        double.TryParse(lineSplit[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var y);
-                        double.TryParse(lineSplit[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var z);
+                        var x = reader.Number(1);
+                        var y = reader.Number(2);
+                        var z = reader.Number(3);
                         readVertexList.Add(new Vector3d(x, y, z));
 
                         if (lineSplit.Length >= 7)
@@ -341,12 +341,12 @@ namespace Obj2Tiles.Stages.Model
                             readColorList ??= new List<Vector4>(VertexInitialCapacity);
                             // Back-fill default white for any previous vertices that had no color
                             readColorList.PadTo(readVertexList.Count - 1, White);
-                            float.TryParse(lineSplit[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var cr);
-                            float.TryParse(lineSplit[5], NumberStyles.Float, CultureInfo.InvariantCulture, out var cg);
-                            float.TryParse(lineSplit[6], NumberStyles.Float, CultureInfo.InvariantCulture, out var cb);
+                            var cr = reader.Float(4);
+                            var cg = reader.Float(5);
+                            var cb = reader.Float(6);
                             var ca = 1f;
                             if (lineSplit.Length >= 8)
-                                float.TryParse(lineSplit[7], NumberStyles.Float, CultureInfo.InvariantCulture, out ca);
+                                ca = reader.Float(7);
                             readColorList.Add(new Vector4(cr, cg, cb, ca));
                         }
                         else if (readColorList != null)
@@ -366,9 +366,9 @@ namespace Obj2Tiles.Stages.Model
 
                         readNormalList ??= new List<Vector3>(VertexInitialCapacity);
 
-                        float.TryParse(lineSplit[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var f0);
-                        float.TryParse(lineSplit[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var f1);
-                        float.TryParse(lineSplit[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var f2);
+                        var f0 = reader.Float(1);
+                        var f1 = reader.Float(2);
+                        var f2 = reader.Float(3);
                         readNormalList.Add(new Vector3(f0, f1, f2));
                     }
                     else if (string.Equals(firstPart, "vt"))
@@ -378,11 +378,11 @@ namespace Obj2Tiles.Stages.Model
                         readTexCoordList ??= new List<Vector3>(VertexInitialCapacity);
 
                         float f2;
-                        float.TryParse(lineSplit[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var f0);
-                        float.TryParse(lineSplit[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var f1);
+                        var f0 = reader.Float(1);
+                        var f1 = reader.Float(2);
                         if (lineSplit.Length > 3)
                         {
-                            float.TryParse(lineSplit[3], NumberStyles.Float, CultureInfo.InvariantCulture, out f2);
+                            f2 = reader.Float(3);
 
                             if (!texCoordsAre3D && f2 != 0f)
                             {

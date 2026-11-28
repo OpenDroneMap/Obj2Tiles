@@ -150,7 +150,7 @@ public class Material : ICloneable
     public static Material[] ReadMtl(string path, out string[] dependencies, string? objFilePath = null,
         bool ignoreNormalMaps = false)
     {
-        var lines = File.ReadAllLines(path);
+        using var reader = new ObjStatementReader(path);
         var materials = new List<Material>();
         var deps = new List<string>();
 
@@ -166,13 +166,29 @@ public class Material : ICloneable
             ? (Path.GetDirectoryName(Path.GetFullPath(objFilePath)) ?? string.Empty)
             : mtlFolder;
 
-        foreach (var line in lines)
+        // The texture a map statement names. One that is not there is left out as InputReport.Drop says; leaving it
+        // out silently gave a tileset with the texture missing and nothing to tell why.
+        string? Texture(string remainder)
         {
-            if (line.StartsWith("#") || string.IsNullOrWhiteSpace(line))
-                continue;
+            var texPath = ExtractTexturePath(remainder);
+            if (string.IsNullOrEmpty(texPath))
+                return null;
 
-            var (keyword, remainder) = ObjStatement.Split(line);
-            var parts = ObjStatement.Tokens(remainder);
+            var resolved = ResolvePath(texPath, mtlFolder, objFolder);
+            if (resolved != null)
+                deps.Add(resolved);
+            else
+                reader.Drop($"the texture \"{texPath}\" is not in the model's folder");
+
+            return resolved;
+        }
+
+        while (reader.Read())
+        {
+            var keyword = reader.Keyword;
+            var remainder = reader.Argument;
+            // The words after the keyword: number n of the statement is reader.Number(n + 1).
+            var parts = reader.Words.AsSpan(1);
 
             switch (keyword)
             {
@@ -193,15 +209,8 @@ public class Material : ICloneable
                     break;
 
                 case "map_Kd":
-                {
-                    var texPath = ExtractTexturePath(remainder);
-                    if (!string.IsNullOrEmpty(texPath))
-                    {
-                        texture = ResolvePath(texPath, mtlFolder, objFolder);
-                        if (texture != null) deps.Add(texture);
-                    }
+                    texture = Texture(remainder);
                     break;
-                }
                 case "norm":
                 case "bump":
                 case "map_Bump":
@@ -209,46 +218,32 @@ public class Material : ICloneable
                 {
                     if (ignoreNormalMaps) break;
 
-                    var texPath = ExtractTexturePath(remainder);
-                    if (!string.IsNullOrEmpty(texPath))
-                    {
-                        normalMap = ResolvePath(texPath, mtlFolder, objFolder);
-                        if (normalMap != null) deps.Add(normalMap);
-                    }
+                    normalMap = Texture(remainder);
                     break;
                 }
                 case "Ka" when parts.Length >= 3:
-                    ambientColor = new RGB(
-                        double.Parse(parts[0], CultureInfo.InvariantCulture),
-                        double.Parse(parts[1], CultureInfo.InvariantCulture),
-                        double.Parse(parts[2], CultureInfo.InvariantCulture));
+                    ambientColor = new RGB(reader.Number(1), reader.Number(2), reader.Number(3));
                     break;
                 case "Kd" when parts.Length >= 3:
-                    diffuseColor = new RGB(
-                        double.Parse(parts[0], CultureInfo.InvariantCulture),
-                        double.Parse(parts[1], CultureInfo.InvariantCulture),
-                        double.Parse(parts[2], CultureInfo.InvariantCulture));
+                    diffuseColor = new RGB(reader.Number(1), reader.Number(2), reader.Number(3));
                     break;
                 case "Ks" when parts.Length >= 3:
-                    specularColor = new RGB(
-                        double.Parse(parts[0], CultureInfo.InvariantCulture),
-                        double.Parse(parts[1], CultureInfo.InvariantCulture),
-                        double.Parse(parts[2], CultureInfo.InvariantCulture));
+                    specularColor = new RGB(reader.Number(1), reader.Number(2), reader.Number(3));
                     break;
                 case "Ns" when parts.Length >= 1:
-                    specularExponent = double.Parse(parts[0], CultureInfo.InvariantCulture);
+                    specularExponent = reader.Number(1);
                     break;
                 case "d" when parts.Length >= 1:
-                    dissolve = double.Parse(parts[0], CultureInfo.InvariantCulture);
+                    dissolve = reader.Number(1);
                     break;
                 case "Tr" when parts.Length >= 1:
-                    dissolve = 1 - double.Parse(parts[0], CultureInfo.InvariantCulture);
+                    dissolve = 1 - reader.Number(1);
                     break;
                 case "illum" when parts.Length >= 1:
-                    illuminationModel = (IlluminationModel)int.Parse(parts[0]);
+                    illuminationModel = (IlluminationModel)(int)reader.Number(1);
                     break;
                 default:
-                    Debug.WriteLine($"Unknown line: '{line}'");
+                    Debug.WriteLine($"Unknown line: '{reader.Line}'");
                     break;
             }
         }
