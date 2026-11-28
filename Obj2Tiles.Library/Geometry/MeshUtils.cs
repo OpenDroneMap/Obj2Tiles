@@ -14,7 +14,7 @@ public class MeshUtils
 
     public static IMesh LoadMesh(string fileName, out string[] dependencies, bool ignoreNormalMaps = false)
     {
-        using var reader = new StreamReader(fileName);
+        using var reader = new ObjStatementReader(fileName);
 
         var vertices = new List<Vertex3>();
         var vertexColors = new List<RGB>();
@@ -28,19 +28,14 @@ public class MeshUtils
         var currentMaterial = NoMaterial;
         var deps = new List<string>();
 
-        while (true)
+        while (reader.Read())
         {
-            var line = reader.ReadLine();
+            var segs = reader.Words;
 
-            if (line == null) break;
-
-            var segs = ObjStatement.Tokens(line);
-            if (segs.Length == 0 || segs[0][0] == '#')
-                continue;
-
-            switch (segs[0])
+            switch (reader.Keyword)
             {
-                case "v" when segs.Length >= 4:
+                case "v":
+                    reader.Require(3, "coordinates");
                     vertices.Add(new Vertex3(
                         double.Parse(segs[1], CultureInfo.InvariantCulture),
                         double.Parse(segs[2], CultureInfo.InvariantCulture),
@@ -56,7 +51,8 @@ public class MeshUtils
                             double.Parse(segs[6], CultureInfo.InvariantCulture)));
                     }
                     break;
-                case "vt" when segs.Length >= 3:
+                case "vt":
+                    reader.Require(2, "numbers");
 
                     var vtx = new Vertex2(
                         double.Parse(segs[1], CultureInfo.InvariantCulture),
@@ -83,100 +79,39 @@ public class MeshUtils
                     break;
                 case "usemtl" when segs.Length >= 2:
                 {
-                    var materialName = ObjStatement.Argument(line);
+                    var materialName = reader.Argument;
                     if (!materialsDict.TryGetValue(materialName, out currentMaterial))
-                        throw new Exception($"Material {materialName} not found");
+                        throw reader.Refuse($"the material \"{materialName}\" is in none of the model's material libraries");
 
                     break;
                 }
-                case "f" when segs.Length == 4:
+                case "f":
                 {
-                    var first = segs[1].Split('/');
-                    var second = segs[2].Split('/');
-                    var third = segs[3].Split('/');
+                    // Normals are not read, so none is counted: the corners leave theirs out.
+                    var corners = reader.Corners(vertices.Count, textureVertices.Count, 0);
 
-                    var hasTexture = first.Length > 1 && first[1].Length > 0 && second.Length > 1 &&
-                                     second[1].Length > 0 && third.Length > 1 && third[1].Length > 0;
+                    // A face is textured when every corner has texture coordinates. A triangle without them at some
+                    // corner is untextured; for a larger face that mix is refused, as it always was.
+                    var texturedCorners = corners.Count(corner => corner.TextureVertex >= 0);
+                    var hasTex = texturedCorners == corners.Length;
+                    if (corners.Length > 3 && texturedCorners > 0 && !hasTex)
+                        throw reader.Refuse("the face has texture coordinates at some corners and not at others");
 
-                    // We ignore this
-                    // var hasNormals = vertexIndices[0][2] != null && vertexIndices[1][2] != null && vertexIndices[2][2] != null;
-
-                    var v1 = int.Parse(first[0]);
-                    var v2 = int.Parse(second[0]);
-                    var v3 = int.Parse(third[0]);
-
-                    if (hasTexture)
-                    {
-                        var vt1 = int.Parse(first[1]);
-                        var vt2 = int.Parse(second[1]);
-                        var vt3 = int.Parse(third[1]);
-
-                        var faceT = new FaceT(
-                            v1 - 1,
-                            v2 - 1,
-                            v3 - 1,
-                            vt1 - 1,
-                            vt2 - 1,
-                            vt3 - 1,
-                            currentMaterial);
-
-                        facesT.Add(faceT);
-                    }
-                    else
-                    {
-                        var face = new Face(
-                            v1 - 1,
-                            v2 - 1,
-                            v3 - 1);
-
-                        faces.Add(face);
-                        faceMaterials.Add(currentMaterial);
-                    }
-
-                    break;
-                }
-                case "f" when segs.Length >= 5:
-                {
                     // Fan triangulation for quads and n-gons (Issue #60)
                     // Splits polygon v0-v1-v2-...-vN into triangles: (v0,v1,v2), (v0,v2,v3), ..., (v0,vN-1,vN)
-                    var faceVerts = new string[segs.Length - 1][];
-                    for (var fi = 0; fi < segs.Length - 1; fi++)
-                        faceVerts[fi] = segs[fi + 1].Split('/');
-
-                    // Determine whether all vertices have texture coordinates.
-                    var anyHasTex = false;
-                    var allHaveTex = true;
-                    for (var fi = 0; fi < faceVerts.Length; fi++)
+                    var c0 = corners[0];
+                    for (var fi = 1; fi < corners.Length - 1; fi++)
                     {
-                        var hasVt = faceVerts[fi].Length > 1 && faceVerts[fi][1].Length > 0;
-                        anyHasTex |= hasVt;
-                        allHaveTex &= hasVt;
-                    }
-
-                    if (anyHasTex && !allHaveTex)
-                        throw new FormatException("OBJ face has inconsistent texture coordinate indices (mixed v/vt and v//vn or missing vt) which is not supported.");
-
-                    var hasTex = allHaveTex;
-
-                    // Parse the pivot vertex once outside the loop
-                    var fv0 = int.Parse(faceVerts[0][0]) - 1;
-                    var ft0 = hasTex ? int.Parse(faceVerts[0][1]) - 1 : 0;
-
-                    for (var fi = 1; fi < faceVerts.Length - 1; fi++)
-                    {
-                        var fv1 = int.Parse(faceVerts[fi][0]) - 1;
-                        var fv2 = int.Parse(faceVerts[fi + 1][0]) - 1;
+                        var (c1, c2) = (corners[fi], corners[fi + 1]);
 
                         if (hasTex)
                         {
-                            var ft1 = int.Parse(faceVerts[fi][1]) - 1;
-                            var ft2 = int.Parse(faceVerts[fi + 1][1]) - 1;
-
-                            facesT.Add(new FaceT(fv0, fv1, fv2, ft0, ft1, ft2, currentMaterial));
+                            facesT.Add(new FaceT(c0.Vertex, c1.Vertex, c2.Vertex,
+                                c0.TextureVertex, c1.TextureVertex, c2.TextureVertex, currentMaterial));
                         }
                         else
                         {
-                            faces.Add(new Face(fv0, fv1, fv2));
+                            faces.Add(new Face(c0.Vertex, c1.Vertex, c2.Vertex));
                             faceMaterials.Add(currentMaterial);
                         }
                     }
@@ -185,8 +120,10 @@ public class MeshUtils
                 }
                 case "mtllib" when segs.Length >= 2:
                 {
-                    var mtlFileName = ObjStatement.Argument(line);
+                    var mtlFileName = reader.Argument;
                     var mtlFilePath = Path.Combine(Path.GetDirectoryName(fileName) ?? string.Empty, mtlFileName);
+                    if (!File.Exists(mtlFilePath))
+                        throw reader.Refuse($"the material library \"{mtlFileName}\" is not in the model's folder");
 
                     var mats = Material.ReadMtl(mtlFilePath, out var mtlDeps, fileName, ignoreNormalMaps);
 
@@ -207,7 +144,8 @@ public class MeshUtils
                 case "cstype" or "deg" or "bmat" or "step" or "curv" or "curv2" or "surf" or "parm" or "trim"
                     or "end" or "hole" or "scrv" or "sp" or "con":
 
-                    throw new NotSupportedException("Element not supported: '" + line + "'");
+                    throw reader.Refuse(
+                        $"\"{reader.Keyword}\" belongs to a free-form curve or surface, which Obj2Tiles does not tile");
             }
         }
 

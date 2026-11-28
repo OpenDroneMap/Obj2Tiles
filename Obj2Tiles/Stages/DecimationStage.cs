@@ -2,6 +2,7 @@
 using MeshDecimatorCore;
 using MeshDecimatorCore.Algorithms;
 using MeshDecimatorCore.Math;
+using Obj2Tiles.Library;
 using Obj2Tiles.Stages.Model;
 using Mesh = MeshDecimatorCore.Mesh;
 
@@ -19,6 +20,13 @@ public static partial class StagesFacade
 
         var sourceObjMesh = new ObjMesh();
         sourceObjMesh.ReadFile(sourcePath);
+
+        // An empty file, or one that is not an OBJ model (a web page saved under its name has no statement an OBJ
+        // reader knows), has nothing to tile; tiling it wrote a tileset whose geometric error was "Infinity".
+        if (sourceObjMesh.SubMeshIndices is not { Length: > 0 })
+            throw new InputRefusedException(
+                $"{Path.GetFileName(sourcePath)} has no faces to tile: it may be empty or not an OBJ model.");
+
         var bounds = sourceObjMesh.Bounds;
 
         var fileName = Path.GetFileName(sourcePath);

@@ -255,8 +255,36 @@ public static partial class StagesFacade
 
         tileset.Root.BoundingVolume = globalBox.ToBoundingVolume();
 
+        EnsureFinite(tileset);
+
         File.WriteAllText(Path.Combine(destPath, "tileset.json"),
             JsonConvert.SerializeObject(tileset, Formatting.Indented));
+    }
+
+    // Newtonsoft writes a number that is not finite as the string "Infinity" or "NaN", which no 3D Tiles reader
+    // takes. The model that gave one, a file without faces, is refused before the decimation, so one here is a fault
+    // of Obj2Tiles rather than of its input, and the run fails with exit code 1.
+    // NOTE: no input reaches this check since files without faces are refused, so no test covers it.
+    private static void EnsureFinite(Tileset tileset)
+    {
+        if (!double.IsFinite(tileset.GeometricError))
+            throw NotFinite("the tileset's geometricError");
+
+        Visit(tileset.Root!, "root");
+
+        static void Visit(TileElement tile, string path)
+        {
+            if (!double.IsFinite(tile.GeometricError))
+                throw NotFinite($"the geometricError of {path}");
+            if (tile.BoundingVolume?.Box is { } box && !box.All(double.IsFinite))
+                throw NotFinite($"the bounding volume of {path}");
+
+            for (var i = 0; i < (tile.Children?.Count ?? 0); i++)
+                Visit(tile.Children![i], $"{path}/children/{i}");
+        }
+
+        static InvalidOperationException NotFinite(string what) =>
+            new($"{what} is not a finite number, a fault of Obj2Tiles rather than of the model; please report it");
     }
 
     // Union of all per-tile bounding boxes across every LOD, giving the overall model extent

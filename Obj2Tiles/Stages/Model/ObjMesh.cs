@@ -321,20 +321,15 @@ namespace Obj2Tiles.Stages.Model
             double minY = double.MaxValue, maxY = double.MinValue;
             double minZ = double.MaxValue, maxZ = double.MinValue;
 
-            using (var reader = File.OpenText(path))
+            using (var reader = new ObjStatementReader(path))
             {
-                string? line;
-                while ((line = reader.ReadLine()) != null)
+                while (reader.Read())
                 {
-                    string[] lineSplit = ObjStatement.Tokens(line);
-                    if (lineSplit.Length == 0 || lineSplit[0][0] == '#')
-                        continue;
-
-                    string firstPart = lineSplit[0];
+                    string[] lineSplit = reader.Words;
+                    string firstPart = reader.Keyword;
                     if (string.Equals(firstPart, "v"))
                     {
-                        if (lineSplit.Length < 4)
-                            throw new InvalidDataException("Vertices needs at least 3 components.");
+                        reader.Require(3, "coordinates");
 
                         double.TryParse(lineSplit[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var x);
                         double.TryParse(lineSplit[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var y);
@@ -367,8 +362,7 @@ namespace Obj2Tiles.Stages.Model
                     }
                     else if (string.Equals(firstPart, "vn"))
                     {
-                        if (lineSplit.Length != 4)
-                            throw new InvalidDataException("Normals must be 3 components.");
+                        reader.Require(3, "numbers");
 
                         readNormalList ??= new List<Vector3>(VertexInitialCapacity);
 
@@ -379,8 +373,7 @@ namespace Obj2Tiles.Stages.Model
                     }
                     else if (string.Equals(firstPart, "vt"))
                     {
-                        if (lineSplit.Length < 3)
-                            throw new InvalidDataException("Texture coordinates needs at least 2 components.");
+                        reader.Require(2, "numbers");
 
                         readTexCoordList ??= new List<Vector3>(VertexInitialCapacity);
 
@@ -405,63 +398,12 @@ namespace Obj2Tiles.Stages.Model
                     }
                     else if (string.Equals(firstPart, "f"))
                     {
-                        if (lineSplit.Length < 4)
-                            throw new InvalidDataException("Faces must have at least three indices.");
+                        var corners = reader.Corners(readVertexList.Count, readTexCoordList?.Count ?? 0,
+                            readNormalList?.Count ?? 0);
 
                         tempFaceList.Clear();
-                        for (int i = 1; i < lineSplit.Length; i++)
+                        foreach (var (vertexIndex, texIndex, normalIndex) in corners)
                         {
-                            string word = lineSplit[i];
-                            int slashCount = CountOccurrences(word, '/');
-                            int vertexIndex;
-                            int texIndex;
-                            int normalIndex;
-                            if (slashCount == 0)
-                            {
-                                int.TryParse(word, out vertexIndex);
-                                vertexIndex = ShiftIndex(vertexIndex, readVertexList.Count);
-                                texIndex = -1;
-                                normalIndex = -1;
-                            }
-                            else if (slashCount == 1)
-                            {
-                                int splitIndex = word.IndexOf('/');
-                                string word1 = word.Substring(0, splitIndex);
-                                string word2 = word.Substring(splitIndex + 1);
-                                int.TryParse(word1, out vertexIndex);
-                                int.TryParse(word2, out texIndex);
-                                vertexIndex = ShiftIndex(vertexIndex, readVertexList.Count);
-                                texIndex = ShiftIndex(texIndex, readTexCoordList!.Count);
-                                normalIndex = -1;
-                            }
-                            else if (slashCount == 2)
-                            {
-                                int splitIndex1 = word.IndexOf('/');
-                                int splitIndex2 = word.IndexOf('/', splitIndex1 + 1);
-                                string word1 = word.Substring(0, splitIndex1);
-                                string word2 = word.Substring(splitIndex1 + 1, splitIndex2 - splitIndex1 - 1);
-                                string word3 = word.Substring(splitIndex2 + 1);
-                                int.TryParse(word1, out vertexIndex);
-                                bool hasTexCoord = int.TryParse(word2, out texIndex);
-                                int.TryParse(word3, out normalIndex);
-                                vertexIndex = ShiftIndex(vertexIndex, readVertexList.Count);
-                                if (hasTexCoord)
-                                {
-                                    texIndex = ShiftIndex(texIndex, readTexCoordList!.Count);
-                                }
-                                else
-                                {
-                                    texIndex = -1;
-                                }
-
-                                normalIndex = ShiftIndex(normalIndex, readNormalList!.Count);
-                            }
-                            else
-                            {
-                                throw new InvalidDataException(
-                                    $"Invalid face data are supported (expected a maximum of two slashes, but found {slashCount}.");
-                            }
-
                             var face = new FaceIndex(vertexIndex, texIndex, normalIndex);
                             if (faceTable.TryGetValue(face, out var faceIndex))
                             {
@@ -510,20 +452,20 @@ namespace Obj2Tiles.Stages.Model
                     }
                     else if (string.Equals(firstPart, "g"))
                     {
-                        currentGroup = ObjStatement.Argument(line);
+                        currentGroup = reader.Argument;
                     }
                     else if (string.Equals(firstPart, "o"))
                     {
-                        currentObject = ObjStatement.Argument(line);
+                        currentObject = reader.Argument;
                     }
                     else if (string.Equals(firstPart, "mtllib"))
                     {
-                        materialLibraryList.Add(ObjStatement.Argument(line));
+                        materialLibraryList.Add(reader.Argument);
                     }
                     else if (string.Equals(firstPart, "usemtl"))
                     {
                         CloseSubMesh();
-                        currentMaterial = ObjStatement.Argument(line);
+                        currentMaterial = reader.Argument;
                     }
                 }
             }
@@ -914,25 +856,6 @@ namespace Obj2Tiles.Stages.Model
             attributes ??= new List<T>(VertexInitialCapacity);
             attributes.PadTo(vertexCount - 1, fallback);
             attributes.Add(index >= 0 && index < read.Count ? read[index] : fallback);
-        }
-
-        private static int ShiftIndex(int value, int count)
-        {
-            return value < 0 ? count + value : value - 1;
-        }
-
-        private static int CountOccurrences(string text, char character)
-        {
-            int count = 0;
-            for (int i = 0; i < text.Length; i++)
-            {
-                if (text[i] == character)
-                {
-                    ++count;
-                }
-            }
-
-            return count;
         }
 
         #endregion
