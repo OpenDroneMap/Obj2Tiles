@@ -20,6 +20,11 @@ public static class TexturesCache
     // How the shared textures are decoded: into memory, or into files once UseScratchFolder is called.
     private static DecoderOptions _decoding = new();
 
+    // The largest image a copy (LoadAtSize) is decoded whole into memory for, an 8192² one of 4 bytes a pixel: a
+    // copy lives only until it is resized and written, and its caller reads one per processor at once, so this
+    // bounds their memory without writing every copy to the scratch folder first. A larger one is decoded there.
+    private const long LargestCopyInMemory = 8192L * 8192 * 4;
+
     /// <summary>
     /// Keeps the pixels of the textures read from now on in files in <paramref name="folder"/>, mapped into
     /// memory, rather than in memory (see <see cref="MappedFileMemoryAllocator"/>): the split stage reads every
@@ -69,7 +74,8 @@ public static class TexturesCache
     /// A new copy of the colour texture at <paramref name="path"/>, for the caller to dispose: in the pixel
     /// format of the file, or 8 bit RGBA when its samples are brought to 8 bits here. With
     /// <paramref name="sizeOf"/> it has the size that function gives for the size of the file (null: the
-    /// size of the file); see <see cref="LoadAtSize"/>.
+    /// size of the file); see <see cref="LoadAtSize"/>. A TIFF read by its samples (multispectral and thermal
+    /// models) is read in the scratch folder when there is one, whatever its size.
     /// </summary>
     public static Image ReadTexture(string path, Func<Size, Size?>? sizeOf = null) =>
         TiffSamples.TryRead(path, () => ToneMapOf(path), _decoding.Configuration) is { } samples
@@ -80,18 +86,21 @@ public static class TexturesCache
     /// The image at <paramref name="path"/>, for the caller to dispose, at the size <paramref name="sizeOf"/>
     /// gives for the size of the file (null: the size of the file). A JPEG is decoded at a reduced scale of
     /// its blocks rather than decoded whole and then resized, so an 8192 px texture brought down to a 256 px
-    /// one is never held at full size. Other formats are decoded whole first, in the scratch folder when
-    /// there is one (<see cref="UseScratchFolder"/>): the textures of a model are read in parallel.
+    /// one is never held at full size. Other formats are decoded whole first: in memory up to 8192² pixels,
+    /// and a larger image in the scratch folder when there is one (<see cref="UseScratchFolder"/>).
     /// </summary>
     public static Image LoadAtSize(string path, Func<Size, Size?>? sizeOf = null)
     {
-        var target = sizeOf?.Invoke(Image.Identify(path).Size);
-        if (target is not { } size)
-            return Image.Load(_decoding, path);
+        var fileSize = Image.Identify(path).Size;
+        var configuration = (long)fileSize.Width * fileSize.Height * 4 > LargestCopyInMemory
+            ? _decoding.Configuration
+            : Configuration.Default;
+
+        if (sizeOf?.Invoke(fileSize) is not { } size)
+            return Image.Load(new DecoderOptions { Configuration = configuration }, path);
 
         // The decoder fits the image inside the size, keeping its aspect; ResizeTo makes it exact.
-        var options = new DecoderOptions { Configuration = _decoding.Configuration, TargetSize = size };
-        return ResizeTo(Image.Load(options, path), size);
+        return ResizeTo(Image.Load(new DecoderOptions { Configuration = configuration, TargetSize = size }, path), size);
     }
 
     private static Image ResizeTo(Image image, Size? size)

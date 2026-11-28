@@ -2183,8 +2183,11 @@ public class MeshT : IMesh
 
         // The textures of the materials are independent (their file names come from the material's index),
         // so they are read, resized and written in parallel: decoding them is most of the time of writing a
-        // mesh with few materials and many large textures, as the root tile of an ODM model.
-        Parallel.For(0, _materials.Count, index => WriteMaterialTextures(path, _materials[index], index));
+        // mesh with few materials and many large textures, as the root tile of an ODM model. At most one per
+        // processor at once: each may be decoded whole in memory (TexturesCache.LoadAtSize), and while decodes
+        // block, the thread pool adds threads (16 were seen decoding 8192 px textures at once).
+        Parallel.For(0, _materials.Count, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount },
+            index => WriteMaterialTextures(path, _materials[index], index));
 
         using (var writer = new FormattingStreamWriter(mtlFilePath, CultureInfo.InvariantCulture))
         {

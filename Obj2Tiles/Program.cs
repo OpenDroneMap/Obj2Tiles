@@ -297,8 +297,10 @@ namespace Obj2Tiles
                         Console.WriteLine($" !> Could not compress root mesh ({ex.Message}); using full-resolution coarsest mesh.");
                     }
 
-                    // With --single-material-per-part the root's atlas reads the source textures again.
+                    // With --single-material-per-part the root's atlas reads the source textures again, and the
+                    // root's textures decoded in memory leave ImageSharp's pooled buffers behind.
                     TexturesCache.Clear();
+                    Configuration.Default.MemoryAllocator.ReleaseRetainedResources();
                     progress?.Report("root", 1, 1);
                 }
 
