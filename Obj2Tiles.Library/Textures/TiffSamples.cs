@@ -25,10 +25,11 @@ internal static class TiffSamples
     /// <summary>
     /// The image at <paramref name="path"/>, when it is a TIFF read by its samples, with the samples wider
     /// than 8 bits mapped by the tone map <paramref name="toneMapOf"/> gives (asked for only then); null
-    /// when it is another image.
+    /// when it is another image. The image's memory comes from <paramref name="configuration"/> (by default
+    /// ImageSharp's).
     /// </summary>
     /// <exception cref="InvalidDataException">The TIFF cannot be read.</exception>
-    public static Image<Rgba32>? TryRead(string path, Func<ToneMap> toneMapOf)
+    public static Image<Rgba32>? TryRead(string path, Func<ToneMap> toneMapOf, Configuration? configuration = null)
     {
         if (!HasTiffSignature(path))
             return null;
@@ -37,7 +38,8 @@ internal static class TiffSamples
         if (tiff == null || !SampleLayout.TryCreate(tiff, out var layout))
             return null;
 
-        var image = new Image<Rgba32>(layout.Width, layout.Height, new Rgba32(0, 0, 0, 255));
+        var image = new Image<Rgba32>(configuration ?? Configuration.Default, layout.Width, layout.Height,
+            new Rgba32(0, 0, 0, 255));
         try
         {
             var pixels = new PixelSink(image, layout, layout.Wide ? toneMapOf() : ToneMap.FullRange);

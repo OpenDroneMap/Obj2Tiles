@@ -17,6 +17,29 @@ public static class TexturesCache
     private static readonly ConcurrentDictionary<string, Lazy<ToneMap>> ToneMaps = new();
     private static readonly object ModelLock = new();
 
+    // How the shared textures are decoded: into memory, or into files once UseScratchFolder is called.
+    private static DecoderOptions _decoding = new();
+
+    /// <summary>
+    /// Keeps the pixels of the textures read from now on in files in <paramref name="folder"/>, mapped into
+    /// memory, rather than in memory (see <see cref="MappedFileMemoryAllocator"/>): the split stage reads every
+    /// page of a large model, and decoded they can take several times the memory of the mesh. The folder must
+    /// be on a disk, not a file system held in memory such as /tmp often is. A texture's file is deleted
+    /// when the texture is disposed, by <see cref="Clear"/>. Null keeps them in memory again.
+    /// </summary>
+    public static void UseScratchFolder(string? folder)
+    {
+        if (folder == null)
+        {
+            _decoding = new DecoderOptions();
+            return;
+        }
+
+        var configuration = Configuration.Default.Clone();
+        configuration.MemoryAllocator = new MappedFileMemoryAllocator(folder, Configuration.Default.MemoryAllocator);
+        _decoding = new DecoderOptions { Configuration = configuration };
+    }
+
     /// <summary>
     /// Makes the colour textures of one model share one tone map: the samples wider than 8 bits of all of
     /// them are measured together, the first time one of them is read, so the textures of the model keep
@@ -33,10 +56,14 @@ public static class TexturesCache
         }
     }
 
-    /// <summary>The colour texture at <paramref name="path"/>, read once and shared.</summary>
+    /// <summary>
+    /// The colour texture at <paramref name="path"/>, read once and shared. Tiles read it from several threads
+    /// at once, which is safe because nothing writes to it after it is read: callers copy pixels out of it
+    /// and never mutate it.
+    /// </summary>
     public static Image<Rgba32> GetTexture(string path) =>
         Textures.GetOrAdd(path, p => new Lazy<Image<Rgba32>>(() =>
-            TiffSamples.TryRead(p, () => ToneMapOf(p)) ?? Image.Load<Rgba32>(p))).Value;
+            TiffSamples.TryRead(p, () => ToneMapOf(p), _decoding.Configuration) ?? Image.Load<Rgba32>(_decoding, p))).Value;
 
     /// <summary>
     /// A new copy of the colour texture at <paramref name="path"/>, for the caller to dispose: in the pixel
@@ -45,24 +72,26 @@ public static class TexturesCache
     /// size of the file); see <see cref="LoadAtSize"/>.
     /// </summary>
     public static Image ReadTexture(string path, Func<Size, Size?>? sizeOf = null) =>
-        TiffSamples.TryRead(path, () => ToneMapOf(path)) is { } samples
+        TiffSamples.TryRead(path, () => ToneMapOf(path), _decoding.Configuration) is { } samples
             ? ResizeTo(samples, sizeOf?.Invoke(samples.Size))
             : LoadAtSize(path, sizeOf);
 
     /// <summary>
     /// The image at <paramref name="path"/>, for the caller to dispose, at the size <paramref name="sizeOf"/>
-    /// gives for the size of the file (null: the size of the file). A smaller image is decoded at that size
-    /// (a JPEG at a reduced scale of its blocks) rather than decoded whole and then resized: an 8192 px
-    /// texture brought down to a 256 px one is never held at full size.
+    /// gives for the size of the file (null: the size of the file). A JPEG is decoded at a reduced scale of
+    /// its blocks rather than decoded whole and then resized, so an 8192 px texture brought down to a 256 px
+    /// one is never held at full size. Other formats are decoded whole first, in the scratch folder when
+    /// there is one (<see cref="UseScratchFolder"/>): the textures of a model are read in parallel.
     /// </summary>
     public static Image LoadAtSize(string path, Func<Size, Size?>? sizeOf = null)
     {
         var target = sizeOf?.Invoke(Image.Identify(path).Size);
         if (target is not { } size)
-            return Image.Load(path);
+            return Image.Load(_decoding, path);
 
         // The decoder fits the image inside the size, keeping its aspect; ResizeTo makes it exact.
-        return ResizeTo(Image.Load(new DecoderOptions { TargetSize = size }, path), size);
+        var options = new DecoderOptions { Configuration = _decoding.Configuration, TargetSize = size };
+        return ResizeTo(Image.Load(options, path), size);
     }
 
     private static Image ResizeTo(Image image, Size? size)
@@ -73,13 +102,16 @@ public static class TexturesCache
     }
 
     /// <summary>
-    /// The normal map at <paramref name="path"/>, read once and shared. Its samples hold directions, not
-    /// brightness, so they are never tone mapped.
+    /// The normal map at <paramref name="path"/>, read once and shared like <see cref="GetTexture"/>. Its
+    /// samples hold directions, not brightness, so they are never tone mapped.
     /// </summary>
     public static Image<Rgba32> GetNormalMap(string path) =>
-        NormalMaps.GetOrAdd(path, p => new Lazy<Image<Rgba32>>(() => Image.Load<Rgba32>(p))).Value;
+        NormalMaps.GetOrAdd(path, p => new Lazy<Image<Rgba32>>(() => Image.Load<Rgba32>(_decoding, p))).Value;
 
-    /// <summary>Disposes the textures read so far; the tone maps of the models are kept.</summary>
+    /// <summary>
+    /// Disposes the textures read so far, deleting their files when they are in a scratch folder; the tone
+    /// maps of the models are kept.
+    /// </summary>
     public static void Clear()
     {
         foreach (var cache in new[] { Textures, NormalMaps })
