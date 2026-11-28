@@ -12,6 +12,8 @@ public static class InputReport
     // flood the log.
     private const int Shown = 10;
 
+    // NOTE: keeps every distinct warning of the run, so without --strict a file broken on millions of lines grows it
+    // without bound; if that ever matters, keep the first Shown messages and a count.
     private static readonly HashSet<string> Warnings = [];
     private static readonly object Gate = new();
 

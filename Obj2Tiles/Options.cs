@@ -195,7 +195,7 @@ public sealed class Options
     [Option("progress", Required = false, HelpText = "Also writes machine-readable progress to stdout: one JSON object per line, e.g. {\"stage\":\"splitting\",\"lod\":0,\"done\":5,\"total\":64,\"percent\":37.5}, ending with {\"stage\":\"done\",...} or {\"stage\":\"error\",\"message\":...}. Stages are decimation, splitting, root (the root tile), tiling and packing (for .3tz). The usual log lines are unchanged and never start with '{', so keep the lines that do.", Default = false)]
     public bool Progress { get; set; }
 
-    [Option("strict", Required = false, HelpText = "Refuses the input (exit code 2) instead of warning when it would leave something out of it: a number that does not parse (otherwise read as 0), a face's normal that is not there, or a texture the MTL names that is not in the folder (otherwise the material has none). The message is the warning's.", Default = false)]
+    [Option("strict", Required = false, HelpText = "Refuses the input (exit code 2) instead of warning when it would leave something out of it: a number that does not parse or is not finite, such as nan or inf (otherwise read as 0), a face's normal that is not there, or a texture the MTL names that is not in the folder (otherwise the material has none). The message is the warning's.", Default = false)]
     public bool Strict { get; set; }
 
     [JsonIgnore]
