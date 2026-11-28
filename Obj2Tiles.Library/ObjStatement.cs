@@ -35,4 +35,19 @@ public static class ObjStatement
     /// The argument of the statement <paramref name="line"/>: see <see cref="Split"/>.
     /// </summary>
     public static string Argument(string line) => Split(line).Argument;
+
+    /// <summary>
+    /// The triangles of a face of <paramref name="corners"/> corners, as indices into its corners: a fan from the
+    /// first corner, (0, 1, 2), (0, 2, 3) and so on, so a quad is two triangles and a hexagon four. Every reader of
+    /// a face takes its triangles from here, so a face keeps all of them at every level of detail.
+    /// </summary>
+    /// <remarks>
+    /// A fan covers a convex face exactly, and convex faces are what exporters write. The fan of a concave face
+    /// can cross itself; that would take ear clipping, which no exporter's output has needed so far.
+    /// </remarks>
+    public static IEnumerable<(int A, int B, int C)> Fan(int corners)
+    {
+        for (var i = 1; i < corners - 1; i++)
+            yield return (0, i, i + 1);
+    }
 }

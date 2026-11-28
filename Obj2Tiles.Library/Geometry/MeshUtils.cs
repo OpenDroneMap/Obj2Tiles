@@ -137,8 +137,7 @@ public class MeshUtils
                 }
                 case "f" when segs.Length >= 5:
                 {
-                    // Fan triangulation for quads and n-gons (Issue #60)
-                    // Splits polygon v0-v1-v2-...-vN into triangles: (v0,v1,v2), (v0,v2,v3), ..., (v0,vN-1,vN)
+                    // Quads and n-gons are fans of triangles, as the decimation reads them (Issue #60).
                     var faceVerts = new string[segs.Length - 1][];
                     for (var fi = 0; fi < segs.Length - 1; fi++)
                         faceVerts[fi] = segs[fi + 1].Split('/');
@@ -158,19 +157,17 @@ public class MeshUtils
 
                     var hasTex = allHaveTex;
 
-                    // Parse the pivot vertex once outside the loop
-                    var fv0 = int.Parse(faceVerts[0][0]) - 1;
-                    var ft0 = hasTex ? int.Parse(faceVerts[0][1]) - 1 : 0;
-
-                    for (var fi = 1; fi < faceVerts.Length - 1; fi++)
+                    foreach (var (a, b, c) in ObjStatement.Fan(faceVerts.Length))
                     {
-                        var fv1 = int.Parse(faceVerts[fi][0]) - 1;
-                        var fv2 = int.Parse(faceVerts[fi + 1][0]) - 1;
+                        var fv0 = int.Parse(faceVerts[a][0]) - 1;
+                        var fv1 = int.Parse(faceVerts[b][0]) - 1;
+                        var fv2 = int.Parse(faceVerts[c][0]) - 1;
 
                         if (hasTex)
                         {
-                            var ft1 = int.Parse(faceVerts[fi][1]) - 1;
-                            var ft2 = int.Parse(faceVerts[fi + 1][1]) - 1;
+                            var ft0 = int.Parse(faceVerts[a][1]) - 1;
+                            var ft1 = int.Parse(faceVerts[b][1]) - 1;
+                            var ft2 = int.Parse(faceVerts[c][1]) - 1;
 
                             facesT.Add(new FaceT(fv0, fv1, fv2, ft0, ft1, ft2, currentMaterial));
                         }
