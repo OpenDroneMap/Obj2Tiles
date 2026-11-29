@@ -147,6 +147,23 @@ public class ModelEdgeCaseQualityTests
             TilesetInspector.TrianglesByMaterial(output, $"LOD-{lod}").Values.Sum().ShouldBe(4 * hexagons, $"LOD-{lod}");
     }
 
+    // As Blender writes a surface of n-gons: a honeycomb of hexagons that share their corners with their
+    // neighbours. The corners inside the honeycomb are not on a border, so the decimation removes triangles,
+    // and the coarser level is still a valid tileset.
+    [Test]
+    public void FacesOfMoreThanFourCorners_thatShareCorners_areDecimated()
+    {
+        const int columns = 12, rows = 12;
+        using var dataset = QualityDataset.Generated("honeycomb", new ObjBuilder().Honeycomb(columns, rows).ToString());
+
+        var output = Run("honeycomb", dataset, lods: 2, divisions: 0);
+
+        TilesetInspector.TrianglesByMaterial(output, "LOD-0").Values.Sum().ShouldBe(4 * columns * rows);
+        var coarse = TilesetInspector.TrianglesByMaterial(output, "LOD-1").Values.Sum();
+        coarse.ShouldBeGreaterThan(0);
+        coarse.ShouldBeLessThan(4 * columns * rows);
+    }
+
     private sealed class ObjBuilder
     {
         private readonly StringBuilder _obj = new();
@@ -212,6 +229,42 @@ public class ModelEdgeCaseQualityTests
 
                 _vertices += 6;
                 _obj.Append("f ").AppendJoin(' ', Enumerable.Range(first, 6)).Append('\n');
+            }
+
+            return this;
+        }
+
+        // A honeycomb of columns x rows hexagons (pointy side up, odd rows offset by half a hexagon), each one
+        // face of six corners; a corner that hexagons share is one vertex. The surface is a gentle wave, so
+        // the decimation has some shape to keep.
+        public ObjBuilder Honeycomb(int columns, int rows)
+        {
+            var width = Math.Sqrt(3);
+            var corners = new Dictionary<(long, long), int>();
+
+            int Corner(double x, double y)
+            {
+                var key = ((long)Math.Round(x * 1000), (long)Math.Round(y * 1000));
+                if (corners.TryGetValue(key, out var index))
+                    return index;
+
+                _obj.Append(FormattableString.Invariant($"v {x} {y} {0.2 * Math.Sin(x / 3) * Math.Cos(y / 3)}\n"));
+                return corners[key] = ++_vertices;
+            }
+
+            for (var row = 0; row < rows; row++)
+            for (var column = 0; column < columns; column++)
+            {
+                var cx = width * (column + 0.5 * (row % 2));
+                var cy = 1.5 * row;
+                var face = new int[6];
+                for (var corner = 0; corner < 6; corner++)
+                {
+                    var angle = Math.PI / 6 + Math.PI / 3 * corner;
+                    face[corner] = Corner(cx + Math.Cos(angle), cy + Math.Sin(angle));
+                }
+
+                _obj.Append("f ").AppendJoin(' ', face).Append('\n');
             }
 
             return this;
