@@ -1,4 +1,5 @@
 using System.IO;
+using System.Linq;
 using NUnit.Framework;
 using Shouldly;
 
@@ -52,6 +53,10 @@ public class CliExitCodeTests
     [TestCase("missing-texture", "model.mtl line 3: the texture \"skin.png\" is not in the model's folder.",
         "mtllib model.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0.1\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nusemtl skin\nf 1/1 2/2 3/3\nf 1/1 3/3 4/4\n",
         "newmtl skin\nKd 1 1 1\nmap_Kd skin.png\n")]
+    [TestCase("missing-normal", "model.obj line 5: the face uses normal 1, but no normals come before it.",
+        "v 0 0 0\nv 1 0 0\nv 1 1 0.1\nv 0 1 0\nf 1//1 2//1 3//1\nf 1 3 4\n", null)]
+    [TestCase("not-finite", "model.obj line 3: \"1e999\" is not a number.",
+        "v 0 0 0\nv 1 0 0\nv 1 1 1e999\nv 0 1 0\nf 1 2 3\nf 1 3 4\n", null)]
     public void WhatTilingWouldLeaveOut_isAWarning_andRefusedUnderStrict(string name, string message, string obj,
         string? mtl)
     {
@@ -62,7 +67,8 @@ public class CliExitCodeTests
         var lenient = CliHarness.RunCli(Args("lenient"), workingDir: folder);
 
         lenient.ExitCode.ShouldBe(0, lenient.Tail);
-        lenient.Stdout.ShouldContain($" !> Warning: {message}");
+        // Both OBJ readers, and every LOD's read of the MTL, meet the same problem: it is written once.
+        Lines(lenient.Stdout).Count(line => line == $" !> Warning: {message}").ShouldBe(1, lenient.Tail);
 
         var strict = CliHarness.RunCli([.. Args("strict"), "--strict"], workingDir: folder);
 
@@ -70,4 +76,55 @@ public class CliExitCodeTests
         strict.Stderr.Trim().ShouldBe(message);
         Directory.Exists(Path.Combine(folder, "strict")).ShouldBeFalse("a refused run must not leave its output folder");
     }
+
+    // After the first ten warnings the rest are only counted, in one closing line.
+    [Test]
+    public void WarningsAfterTheFirstTen_areCountedInOneLine()
+    {
+        // Each vertex has three colour channels that are not numbers: twelve warnings.
+        using var dataset = QualityDataset.Generated("many-warnings",
+            "v 0 0 0 a b c\nv 1 0 0 d e f\nv 1 1 0.1 g h i\nv 0 1 0 j k l\nf 1 2 3\nf 1 3 4\n");
+        var folder = CliHarness.FreshOutputFolder("many-warnings");
+
+        var run = CliHarness.RunCli([dataset.InputObj, Path.Combine(folder, "out"), "--local", "--lods", "2"],
+            workingDir: folder);
+
+        run.ExitCode.ShouldBe(0, run.Tail);
+        Lines(run.Stdout).Count(line => line.StartsWith(" !> Warning: ")).ShouldBe(10, run.Tail);
+        Lines(run.Stdout).ShouldContain(" !> 12 warnings about the input in all; the first 10 are above.");
+    }
+
+    // A texture the MTL names outside the model's folder ("../textures/skin.png") is in the tileset, and --strict
+    // does not refuse the model for it: the copy of the MTL the tiling reads names the texture where it was copied.
+    [Test]
+    public void TextureOutsideTheModelFolder_isTiled_alsoUnderStrict()
+    {
+        var folder = CliHarness.FreshOutputFolder("texture-outside-model-folder");
+        var modelFolder = Path.Combine(folder, "model");
+        var textures = Path.Combine(folder, "textures");
+        Directory.CreateDirectory(modelFolder);
+        Directory.CreateDirectory(textures);
+        File.WriteAllText(Path.Combine(modelFolder, "model.obj"),
+            "mtllib model.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0.1\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n" +
+            "usemtl skin\nf 1/1 2/2 3/3\nf 1/1 3/3 4/4\n");
+        File.WriteAllText(Path.Combine(modelFolder, "model.mtl"),
+            "newmtl skin\nKd 1 1 1\nmap_Kd -s 1 1 1 ../textures/skin.png\n");
+        using (var image = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(16, 16))
+            SixLabors.ImageSharp.ImageExtensions.SaveAsPng(image, Path.Combine(textures, "skin.png"));
+
+        foreach (var strict in new[] { false, true })
+        {
+            var output = Path.Combine(folder, strict ? "strict" : "lenient");
+            string[] args = [Path.Combine(modelFolder, "model.obj"), output, "--local", "--lods", "2"];
+
+            var run = CliHarness.RunCli(strict ? [.. args, "--strict"] : args, workingDir: folder);
+
+            run.ExitCode.ShouldBe(0, run.Tail);
+            run.Stdout.ShouldNotContain(" !> Warning: ");
+            Directory.GetFiles(Path.Combine(output, "LOD-0"), "*.b3dm")
+                .ShouldAllBe(tile => File.ReadAllText(tile).Contains("\"images\""), "every tile has its texture");
+        }
+    }
+
+    private static string[] Lines(string output) => output.Split('\n').Select(line => line.TrimEnd('\r')).ToArray();
 }

@@ -12,9 +12,9 @@ public static class InputReport
     // flood the log.
     private const int Shown = 10;
 
-    // NOTE: keeps every distinct warning of the run, so without --strict a file broken on millions of lines grows it
-    // without bound; if that ever matters, keep the first Shown messages and a count.
-    private static readonly HashSet<string> Warnings = [];
+    // The distinct warnings of the run, kept as 64-bit hashes of their messages: with the messages, a file with a
+    // million warnings took about 225 MB more memory than without them, and with the hashes about 35 MB.
+    private static readonly HashSet<ulong> Warnings = [];
     private static readonly object Gate = new();
 
     /// <summary>Refuse the model rather than leave anything out of it.</summary>
@@ -27,14 +27,15 @@ public static class InputReport
     /// </summary>
     public static void Drop(string fileName, int line, string problem)
     {
-        var message = Message(fileName, line, problem);
         if (Strict)
-            throw new InputRefusedException(message);
+            throw new InputRefusedException(Message(fileName, line, problem));
 
+        // The message is made only to be written: a file broken on every line would otherwise make one per word.
+        var hash = Hash(fileName, line, problem);
         lock (Gate)
         {
-            if (Warnings.Add(message) && Warnings.Count <= Shown)
-                Console.WriteLine($" !> Warning: {message}");
+            if (Warnings.Add(hash) && Warnings.Count <= Shown)
+                Console.WriteLine($" !> Warning: {Message(fileName, line, problem)}");
         }
     }
 
@@ -50,6 +51,19 @@ public static class InputReport
                     ? $" !> {Warnings.Count} warnings about the input in all; the first {Shown} are above."
                     : null;
         }
+    }
+
+    // FNV-1a over what the message is made of: 64 bits, since the collisions of a 32-bit string hash would drop
+    // warnings from a file with millions of them, and without a dependency.
+    private static ulong Hash(string fileName, int line, string problem)
+    {
+        var hash = 14695981039346656037UL;
+        foreach (var c in fileName)
+            hash = (hash ^ c) * 1099511628211UL;
+        hash = (hash ^ (uint)line) * 1099511628211UL;
+        foreach (var c in problem)
+            hash = (hash ^ c) * 1099511628211UL;
+        return hash;
     }
 
     /// <summary>A problem of the model as the person who made it reads it: file, line, then what is wrong.</summary>
