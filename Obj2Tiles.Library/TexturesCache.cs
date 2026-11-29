@@ -29,13 +29,15 @@ public static class TexturesCache
     /// Keeps the pixels of the textures read from now on in files in <paramref name="folder"/>, mapped into
     /// memory, rather than in memory (see <see cref="MappedFileMemoryAllocator"/>): the split stage reads every
     /// page of a large model, and decoded they can take several times the memory of the mesh. The folder must
-    /// be on a disk, not a file system held in memory such as /tmp often is. A texture's file is deleted
-    /// when the texture is disposed, by <see cref="Clear"/>. Null keeps them in memory again.
+    /// be on a disk, not a file system held in memory such as /tmp often is. A texture's file is gone once
+    /// the texture is disposed, by <see cref="Clear"/>; a texture that cannot have its file (the disk is full)
+    /// is kept in memory. Null keeps them in memory again.
     /// </summary>
     // NOTE: the kernel writes the mapped pages back to the disk once enough are dirty, even with memory to spare:
     // a GitHub runner's slow disk made a run 17 % longer with four 8192² textures and 27 % with sixteen (2-3 % on
-    // NVMe). If scratch disks are ever slow where speed matters, keep the first textures in memory up to a share of
-    // the memory limit (GC.GetGCMemoryInfo().TotalAvailableMemoryBytes) and map only the rest.
+    // NVMe). The CLI's --textures-in-memory skips this call for such hosts. To choose by itself, keep the first
+    // textures in memory up to a share of the memory limit (GC.GetGCMemoryInfo().TotalAvailableMemoryBytes) and
+    // map only the rest.
     public static void UseScratchFolder(string? folder)
     {
         if (folder == null)
