@@ -19,6 +19,7 @@ public static partial class StagesFacade
 
         var sourceObjMesh = new ObjMesh();
         sourceObjMesh.ReadFile(sourcePath);
+        EnsureHasTriangles(TriangleCount(sourceObjMesh.SubMeshIndices), $"The model {sourcePath}");
         var bounds = sourceObjMesh.Bounds;
 
         var fileName = Path.GetFileName(sourcePath);
@@ -86,7 +87,7 @@ public static partial class StagesFacade
             sourceMesh.SetUVs(0, sourceTexCoords3D);
         }
 
-        var currentTriangleCount = sourceSubMeshIndices!.Sum(t => t.Length / 3);
+        var currentTriangleCount = TriangleCount(sourceSubMeshIndices);
 
         var targetTriangleCount = (int)Math.Ceiling(currentTriangleCount * quality);
         Console.WriteLine(" ?> Input: {0} vertices, {1} triangles (target {2})",
@@ -185,9 +186,10 @@ public static partial class StagesFacade
             destObjMesh.TexCoords3D = destUVs;
         }
 
-        destObjMesh.WriteFile(destPath);
+        var outputTriangleCount = TriangleCount(destIndices);
+        EnsureHasTriangles(outputTriangleCount, $"The level of detail at quality {quality:0.00}");
 
-        var outputTriangleCount = destIndices.Sum(t => (t.Length / 3));
+        destObjMesh.WriteFile(destPath);
 
         if (outputTriangleCount >= currentTriangleCount * 0.95)
         {
@@ -199,6 +201,16 @@ public static partial class StagesFacade
         var timeTaken = (float)stopwatch.Elapsed.TotalSeconds;
         Console.WriteLine(" ?> Output: {0} vertices, {1} triangles ({2} reduction; {3:0.0000} sec)",
             destVertices.Length, outputTriangleCount, reduction, timeTaken);
+    }
+
+    private static int TriangleCount(int[][]? subMeshIndices) => subMeshIndices?.Sum(t => t.Length / 3) ?? 0;
+
+    // A level without triangles has no bounds, so its geometric error is infinite and tileset.json is not valid
+    // 3D Tiles. The run fails here, with the reason, instead of writing that tileset and exiting with 0.
+    private static void EnsureHasTriangles(int triangleCount, string what)
+    {
+        if (triangleCount == 0)
+            throw new InvalidDataException($"{what} has no triangles to tile.");
     }
 
 }
