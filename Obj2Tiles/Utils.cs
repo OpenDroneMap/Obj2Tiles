@@ -31,7 +31,12 @@ public static class Utils
 
     // Strips leading MTL option arguments (e.g. "-bm 1.0 -s 1 1") and returns
     // the texture path with separators normalized for the current platform.
-    private static string ExtractTexturePath(string lineRemainder)
+    private static string ExtractTexturePath(string lineRemainder) =>
+        ExtractRawTexturePath(lineRemainder).Replace('\\', Path.DirectorySeparatorChar)
+            .Replace('/', Path.DirectorySeparatorChar);
+
+    // The texture path after the MTL option arguments, as the line writes it.
+    private static string ExtractRawTexturePath(string lineRemainder)
     {
         var tokens = lineRemainder.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
         int i = 0;
@@ -55,8 +60,7 @@ public static class Utils
                 i = Math.Min(i + cnt, tokens.Length);
             }
         }
-        var raw = string.Join(' ', tokens[i..]);
-        return raw.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
+        return string.Join(' ', tokens[i..]);
     }
 
     // Tries to locate a file by progressively relaxing the base directory.
@@ -115,18 +119,25 @@ public static class Utils
         return null;
     }
 
-    // Returns (normalizedRelPath, resolvedAbsPath) pairs for every texture
-    // referenced by an MTL file. Uses the full resolution algorithm.
-    private static IEnumerable<(string relPath, string resolvedPath)> GetMtlTextureDependencies(
-        string mtlPath, string objFolder, bool ignoreNormalMaps = false)
-    {
-        if (!File.Exists(mtlPath)) yield break;
+    // A texture an MTL references: the 0-based line that names it, the path as the line writes it, that path
+    // normalized, and the file it resolves to.
+    private readonly record struct MtlTexture(int Line, string RawPath, string RelPath, string ResolvedPath);
 
+    // Every texture referenced by the MTL file whose lines are given. Uses the full resolution algorithm.
+    private static IEnumerable<MtlTexture> GetMtlTextureDependencies(
+        string mtlPath, string objFolder, bool ignoreNormalMaps = false) =>
+        File.Exists(mtlPath)
+            ? GetMtlTextureDependencies(File.ReadAllLines(mtlPath), mtlPath, objFolder, ignoreNormalMaps)
+            : [];
+
+    private static IEnumerable<MtlTexture> GetMtlTextureDependencies(string[] lines, string mtlPath,
+        string objFolder, bool ignoreNormalMaps)
+    {
         var mtlFolder = Path.GetDirectoryName(Path.GetFullPath(mtlPath)) ?? string.Empty;
 
-        foreach (var line in File.ReadAllLines(mtlPath))
+        for (var lineIndex = 0; lineIndex < lines.Length; lineIndex++)
         {
-            var trimmedLine = line.Trim();
+            var trimmedLine = lines[lineIndex].Trim();
             if (string.IsNullOrEmpty(trimmedLine) || trimmedLine.StartsWith('#')) continue;
 
             foreach (var keyword in MtlMapKeywords)
@@ -141,6 +152,7 @@ public static class Utils
                     ? trimmedLine[(keyword.Length + 1)..]
                     : string.Empty;
 
+                var rawPath = ExtractRawTexturePath(remainder);
                 var texPath = ExtractTexturePath(remainder);
                 if (string.IsNullOrWhiteSpace(texPath)) break;
 
@@ -152,7 +164,7 @@ public static class Utils
 
                 var resolved = ResolveTexturePath(texPath, mtlFolder, objFolder);
                 if (resolved != null)
-                    yield return (texPath, resolved);
+                    yield return new MtlTexture(lineIndex, rawPath, texPath, resolved);
                 else
                     Debug.WriteLine($" ?> Could not resolve MTL dependency: {texPath}");
 
@@ -181,8 +193,8 @@ public static class Utils
             dependencies.Add(mtlRelPath);
 
             var mtlAbsPath = Path.Combine(objFolder, mtlRelPath);
-            foreach (var (relPath, _) in GetMtlTextureDependencies(mtlAbsPath, objFolder))
-                dependencies.Add(relPath);
+            foreach (var texture in GetMtlTextureDependencies(mtlAbsPath, objFolder))
+                dependencies.Add(texture.RelPath);
         }
 
         return dependencies;
@@ -227,15 +239,31 @@ public static class Utils
             var mtlDestFolder = Path.GetDirectoryName(mtlDestPath);
             if (mtlDestFolder != null) Directory.CreateDirectory(mtlDestFolder);
 
-            if (!File.Exists(mtlDestPath) && File.Exists(mtlSrcPath))
-            {
-                File.Copy(mtlSrcPath, mtlDestPath, true);
-                Console.WriteLine($" -> Copied {mtlRelPath}");
-            }
+            if (!File.Exists(mtlSrcPath))
+                continue;
 
-            foreach (var (relPath, absPath) in GetMtlTextureDependencies(mtlSrcPath, objFolder, ignoreNormalMaps))
+            var mtlLines = File.ReadAllLines(mtlSrcPath);
+            var textures = GetMtlTextureDependencies(mtlLines, mtlSrcPath, objFolder, ignoreNormalMaps).ToArray();
+            var mtlRewritten = false;
+
+            foreach (var texture in textures)
             {
+                var relPath = texture.RelPath;
                 var texDestPath = Path.Combine(output, relPath);
+
+                // A texture the MTL names outside its folder ("../textures/skin.png") is copied into the folder
+                // under the same path with each ".." made a "_parent" folder, and the copied MTL names that path:
+                // the staged MTL is read from the output folder, where the path as written would leave it, and
+                // the texture was then lost from the tileset.
+                if (!IsWithinOutput(outputFull, texDestPath) &&
+                    StagedTexturePath(relPath) is { } stagedPath &&
+                    RewriteTexturePath(mtlLines, texture, stagedPath))
+                {
+                    relPath = stagedPath;
+                    texDestPath = Path.Combine(output, relPath);
+                    mtlRewritten = true;
+                }
+
                 if (!IsWithinOutput(outputFull, texDestPath))
                 {
                     Debug.WriteLine($" ?> Skipping texture outside output folder: {relPath}");
@@ -246,10 +274,43 @@ public static class Utils
 
                 if (File.Exists(texDestPath)) continue;
 
-                File.Copy(absPath, texDestPath, true);
+                File.Copy(texture.ResolvedPath, texDestPath, true);
                 Console.WriteLine($" -> Copied {relPath}");
             }
+
+            if (File.Exists(mtlDestPath))
+                continue;
+
+            if (mtlRewritten)
+                File.WriteAllLines(mtlDestPath, mtlLines);
+            else
+                File.Copy(mtlSrcPath, mtlDestPath, true);
+            Console.WriteLine($" -> Copied {mtlRelPath}");
         }
+    }
+
+    // The path relPath (relative, normalized) takes inside the staging folder: each ".." becomes a "_parent" folder
+    // and each "." is dropped. Null when nothing is left of it.
+    private static string? StagedTexturePath(string relPath)
+    {
+        var parts = relPath.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries)
+            .Where(part => part != ".")
+            .Select(part => part == ".." ? "_parent" : part)
+            .ToArray();
+
+        return parts.Length == 0 ? null : Path.Combine(parts);
+    }
+
+    // Writes stagedPath in place of the texture's path on its line of the MTL; false when the line does not end with
+    // the path as written (options after the path, or spacing the path's words do not keep), so it is left as it is.
+    private static bool RewriteTexturePath(string[] mtlLines, MtlTexture texture, string stagedPath)
+    {
+        var line = mtlLines[texture.Line].TrimEnd();
+        if (!line.EndsWith(texture.RawPath, StringComparison.Ordinal))
+            return false;
+
+        mtlLines[texture.Line] = line[..^texture.RawPath.Length] + stagedPath.Replace('\\', '/');
+        return true;
     }
 
     // Guards against path traversal: ensures destPath resolves inside the output folder.

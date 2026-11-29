@@ -26,6 +26,8 @@ public class MeshUtils
         var materialsDict = new Dictionary<string, int>();
         var currentMaterial = NoMaterial;
         var deps = new List<string>();
+        // Normals are not used, only counted, so a face's normal index means here what it means to the decimation.
+        var normals = 0;
 
         while (reader.Read())
         {
@@ -68,8 +70,9 @@ public class MeshUtils
 
                     textureVertices.Add(vtx);
                     break;
-                case "vn" when segs.Length >= 4:
-                    // Skipping normals (recognized but not used)
+                case "vn":
+                    reader.Require(3, "numbers");
+                    normals++;
                     break;
                 case "usemtl" when segs.Length >= 2:
                 {
@@ -81,8 +84,7 @@ public class MeshUtils
                 }
                 case "f":
                 {
-                    // Normals are not read, so none is counted: the corners leave theirs out.
-                    var corners = reader.Corners(vertices.Count, textureVertices.Count, 0);
+                    var corners = reader.Corners(vertices.Count, textureVertices.Count, normals);
 
                     // A face is textured when every corner has texture coordinates. A triangle without them at some
                     // corner is untextured; for a larger face that mix is refused, as it always was.

@@ -11,8 +11,10 @@ public readonly record struct FaceCorner(int Vertex, int TextureVertex, int Norm
 /// <summary>
 /// Reads the statements of an OBJ or MTL file one at a time, knowing the line each one is on. The two readers of a
 /// model's own file, the decimation's (ObjMesh) and the splitting's (MeshUtils, which reads the model as LOD-0),
-/// both read it through here, so that a statement means the same to both and a statement neither can use refuses the
-/// file with its line (<see cref="InputRefusedException"/>) rather than failing on an exception or being skipped.
+/// both read it through here, so that a statement means the same to both: a statement neither can use refuses the file
+/// with its line (<see cref="InputRefusedException"/>) rather than failing on an exception or being skipped, as does a
+/// number that is not finite, and what can be left out of the model (a normal that is not there) is left out as
+/// <see cref="InputReport"/> says.
 /// </summary>
 public sealed class ObjStatementReader : IDisposable
 {
@@ -105,7 +107,7 @@ public sealed class ObjStatementReader : IDisposable
     /// <summary>
     /// The corners of the current face statement, given the vertices, texture coordinates and normals read so far.
     /// A relative (negative) index counts back from the last one read. A vertex or texture coordinate that is not
-    /// there refuses the file; a normal that is not there is left out (-1), as both readers have always done.
+    /// there refuses the file; a normal that is not there is left out (-1) as <see cref="InputReport.Drop"/> says.
     /// </summary>
     public FaceCorner[] Corners(int vertices, int textureVertices, int normals)
     {
@@ -120,35 +122,43 @@ public sealed class ObjStatementReader : IDisposable
                 throw Refuse($"the face corner \"{word}\" has more than two slashes");
 
             corners[i] = new FaceCorner(
-                Index(parts[0], vertices, "vertex", "vertices"),
+                Index(parts[0], vertices, "vertex", "vertices", leaveOut: false),
                 parts.Length > 1 && parts[1].Length > 0
-                    ? Index(parts[1], textureVertices, "texture coordinate", "texture coordinates")
+                    ? Index(parts[1], textureVertices, "texture coordinate", "texture coordinates", leaveOut: false)
                     : -1,
-                parts.Length > 2 && int.TryParse(parts[2], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture,
-                    out var normal)
-                    ? Resolve(normal, normals)
+                parts.Length > 2 && parts[2].Length > 0
+                    ? Index(parts[2], normals, "normal", "normals", leaveOut: true)
                     : -1);
         }
 
         return corners;
     }
 
-    private int Index(string word, int count, string what, string whats)
+    // The index a corner's word refers to. One that refers to none refuses the file, or, when it can be left out,
+    // is -1 as InputReport.Drop says.
+    private int Index(string word, int count, string what, string whats, bool leaveOut)
     {
+        string? problem = null;
+        var index = -1;
+
         if (!int.TryParse(word, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number) ||
             number == 0)
-            throw Refuse($"\"{word}\" is not a {what} index");
-
-        var index = Resolve(number, count);
-        if (index < 0)
-            throw Refuse(count switch
+            problem = $"\"{word}\" is not a {what} index";
+        else if ((index = Resolve(number, count)) < 0)
+            problem = count switch
             {
                 0 => $"the face uses {what} {number}, but no {whats} come before it",
                 1 => $"the face uses {what} {number}, but only 1 {what} comes before it",
                 _ => $"the face uses {what} {number}, but only {count} {whats} come before it"
-            });
+            };
 
-        return index;
+        if (problem == null)
+            return index;
+        if (!leaveOut)
+            throw Refuse(problem);
+
+        Drop(problem);
+        return -1;
     }
 
     // The 0-based index an OBJ index (1-based, or negative to count back from the last of count) refers to; -1 when
@@ -160,7 +170,10 @@ public sealed class ObjStatementReader : IDisposable
     }
 
     /// <summary>The refusal of the file over the current statement, naming its line.</summary>
-    public InputRefusedException Refuse(string problem) => new($"{FileName} line {LineNumber}: {problem}.");
+    public InputRefusedException Refuse(string problem) => new(InputReport.Message(FileName, LineNumber, problem));
+
+    /// <summary>Leaves out what <paramref name="problem"/> says of the current statement (see <see cref="InputReport.Drop"/>).</summary>
+    public void Drop(string problem) => InputReport.Drop(FileName, LineNumber, problem);
 
     public void Dispose() => _reader.Dispose();
 }

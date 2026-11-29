@@ -531,6 +531,33 @@ public class StagesTests
         File.Exists(Path.Combine(outDir, "diffuse.png")).ShouldBeTrue();
     }
 
+    [Test]
+    public void CopyObjDependencies_TextureOutsideTheModelFolder_IsCopiedInsideAndNamedThere()
+    {
+        var testPath = GetTestOutputPath(nameof(CopyObjDependencies_TextureOutsideTheModelFolder_IsCopiedInsideAndNamedThere));
+        var inDir = Path.Combine(testPath, "in");
+        var outDir = Path.Combine(testPath, "out");
+        Directory.CreateDirectory(inDir);
+        Directory.CreateDirectory(Path.Combine(testPath, "textures"));
+        Directory.CreateDirectory(outDir);
+
+        File.WriteAllText(Path.Combine(testPath, "textures", "diffuse.png"), "x");
+        File.WriteAllText(Path.Combine(inDir, "model.mtl"),
+            "newmtl X\nmap_Kd -s 1 1 1 ../textures/diffuse.png\nmap_Ks ../textures/missing.png\n");
+        File.WriteAllText(Path.Combine(inDir, "model.obj"), "mtllib model.mtl\n");
+
+        Obj2Tiles.Utils.CopyObjDependencies(Path.Combine(inDir, "model.obj"), outDir);
+
+        // The texture is copied under the output, each ".." made "_parent", and the copied MTL names it there with
+        // its options kept; a texture that is not there is left as the MTL names it.
+        File.Exists(Path.Combine(outDir, "_parent", "textures", "diffuse.png")).ShouldBeTrue();
+        File.ReadAllLines(Path.Combine(outDir, "model.mtl")).ShouldBe(
+            ["newmtl X", "map_Kd -s 1 1 1 _parent/textures/diffuse.png", "map_Ks ../textures/missing.png"]);
+        File.Exists(Path.Combine(inDir, "model.mtl")).ShouldBeTrue();
+        File.ReadAllText(Path.Combine(inDir, "model.mtl")).ShouldContain("../textures/diffuse.png",
+            Case.Sensitive, "the model's own MTL is left as it is");
+    }
+
     #endregion
 
 }
