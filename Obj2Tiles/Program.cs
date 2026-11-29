@@ -199,8 +199,11 @@ namespace Obj2Tiles
 
                 // The decoded source textures are kept in files beside the other intermediate files, so a
                 // model with many large texture pages does not need their decoded size in memory.
-                destFolderTextures = createTempFolder($"{pipelineId}-obj2tiles-textures");
-                TexturesCache.UseScratchFolder(destFolderTextures);
+                if (!opts.TexturesInMemory)
+                {
+                    destFolderTextures = createTempFolder($"{pipelineId}-obj2tiles-textures");
+                    TexturesCache.UseScratchFolder(destFolderTextures);
+                }
 
                 Console.WriteLine(
                     $" ?> Keep original textures: {opts.KeepOriginalTextures}, Single material per part: {opts.SingleMaterialPerPart}, Split strategy: {opts.SplitPointStrategy}");

@@ -129,6 +129,9 @@ public sealed class Options
     [Option("keep-intermediate", Required = false, HelpText = "Keeps the intermediate files (do not cleanup)", Default = false)]
     public bool KeepIntermediateFiles { get; set; }
 
+    [Option("textures-in-memory", Required = false, HelpText = "Keeps the decoded source textures in memory during the splitting stage, instead of in files mapped into memory among the intermediate files. Faster when memory is plentiful and the disk is slow, but the run then needs the decoded size of every texture in memory (256 MB for each 8192x8192 one)", Default = false)]
+    public bool TexturesInMemory { get; set; }
+
     [Option('t', "y-up-to-z-up", Required = false, HelpText = "Convert the upward Y-axis to the upward Z-axis, which is used in some situations where the upward axis may be the Y-axis or the Z-axis after the obj is exported.", Default = false)]
     public bool YUpToZUp { get; set; }
 

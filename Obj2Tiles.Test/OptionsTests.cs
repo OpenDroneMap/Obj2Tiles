@@ -18,6 +18,18 @@ public class OptionsTests
         Parse("--no-root-content", "input.obj", "output").NoRootContent.ShouldBeTrue();
     }
 
+    [Test]
+    public void TexturesInMemory_DefaultsToFalse()
+    {
+        Parse("input.obj", "output").TexturesInMemory.ShouldBeFalse();
+    }
+
+    [Test]
+    public void TexturesInMemory_ParsesFlag()
+    {
+        Parse("--textures-in-memory", "input.obj", "output").TexturesInMemory.ShouldBeTrue();
+    }
+
     private static Options Parse(params string[] args)
     {
         Options? options = null;
