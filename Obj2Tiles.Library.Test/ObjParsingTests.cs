@@ -298,4 +298,62 @@ public class ObjParsingTests
         bounds.Max.Y.ShouldBe(1.0);
         bounds.Max.Z.ShouldBe(1.0);
     }
+
+    // --- Statements that cannot be read refuse the model, naming the line ---
+
+    private static IMesh LoadText(string obj)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "o2t-objparsing-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            var file = Path.Combine(folder, "model.obj");
+            File.WriteAllText(file, obj);
+            return MeshUtils.LoadMesh(file);
+        }
+        finally
+        {
+            Directory.Delete(folder, true);
+        }
+    }
+
+    private static string RefusalOf(string obj) => Should.Throw<InputRefusedException>(() => LoadText(obj)).Message;
+
+    [Test]
+    public void LoadMesh_FaceUsingAVertexThatIsNotThere_IsRefusedNamingTheLine()
+    {
+        RefusalOf("v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 9\n")
+            .ShouldBe("model.obj line 4: the face uses vertex 9, but only 3 vertices come before it.");
+    }
+
+    [Test]
+    public void LoadMesh_FaceWithTwoCorners_IsRefused()
+    {
+        RefusalOf("v 0 0 0\nv 1 0 0\nf 1 2\n").ShouldBe("model.obj line 3: \"f\" needs 3 corners, and this one has 2.");
+    }
+
+    [Test]
+    public void LoadMesh_RelativeIndices_CountBackFromTheLastVertex()
+    {
+        var mesh = (Mesh)LoadText("v 9 9 9\nv 0 0 0\nv 1 0 0\nv 1 1 0\nf -3 -2 -1\n");
+
+        mesh.FacesCount.ShouldBe(1);
+        var face = mesh.Faces[0];
+        (face.IndexA, face.IndexB, face.IndexC).ShouldBe((1, 2, 3));
+    }
+
+    // A coordinate that is not a finite number gave a tileset with "Infinity" or "NaN" bounds, and the decimation
+    // read a word that is not a number as 0 while the splitting failed on it.
+    [TestCase("v 0 0 abc", "coordinate \"abc\"")]
+    [TestCase("v NaN 0 0", "coordinate \"NaN\"")]
+    [TestCase("v 1e400 0 0", "coordinate \"1e400\"")]
+    [TestCase("v 0 -Infinity 0", "coordinate \"-Infinity\"")]
+    [TestCase("v 0 0 1,5", "coordinate \"1,5\"")]
+    [TestCase("v 0 0 0 1 abc 1", "colour \"abc\"")]
+    [TestCase("vt 0 nan", "texture coordinate \"nan\"")]
+    public void LoadMesh_NumberThatIsNotFinite_IsRefusedNamingTheLine(string statement, string what)
+    {
+        RefusalOf("v 0 0 0\nv 1 0 0\n" + statement + "\nv 0 1 0\nf 1 2 4\n")
+            .ShouldBe($"model.obj line 3: the {what} is not a finite number.");
+    }
 }

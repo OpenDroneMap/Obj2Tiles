@@ -1,5 +1,5 @@
-# Vertex with alpha channel and one with malformed alpha
+# Vertex with alpha channel, one with alpha 0 and one without alpha
 v 0 0 0 1.0 0.0 0.0 0.5
-v 1 0 0 0.0 1.0 0.0 notanumber
+v 1 0 0 0.0 1.0 0.0 0
 v 0.5 1 0 0.0 0.0 1.0
 f 1 2 3

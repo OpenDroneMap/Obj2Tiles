@@ -72,6 +72,50 @@ public sealed class ObjStatementReader : IDisposable
     }
 
     /// <summary>
+    /// The number that is word <paramref name="word"/> of the current statement (<see cref="Require"/> it first). A
+    /// word that is not a number ("abc", or "1,5" from a comma-decimal locale), NaN or an infinity, also a number too
+    /// large for a double such as 1e400, refuses the file: such a coordinate gave a tileset with "Infinity" or "NaN"
+    /// bounds, and the two readers took a word that is not a number differently (0 and an exception).
+    /// </summary>
+    public double Number(int word, string what)
+    {
+        if (!double.TryParse(Words[word], NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ||
+            !double.IsFinite(number))
+            throw NotANumber(word, what);
+
+        return number;
+    }
+
+    /// <summary>
+    /// <see cref="Number"/> for a reader that keeps the number as a float, which also refuses a number too large for
+    /// a float (about 3.4e38).
+    /// </summary>
+    public float Float(int word, string what)
+    {
+        var number = (float)Number(word, what);
+        if (!float.IsFinite(number))
+            throw NotANumber(word, what);
+
+        return number;
+    }
+
+    private InputRefusedException NotANumber(int word, string what) =>
+        Refuse($"the {what} \"{Words[word]}\" is not a finite number");
+
+    /// <summary>
+    /// The number of triangles a face of <paramref name="corners"/> corners is cut into (see
+    /// <see cref="FanTriangle"/>).
+    /// </summary>
+    public static int TriangleCount(int corners) => corners - 2;
+
+    /// <summary>
+    /// Triangle <paramref name="triangle"/> of a face, as indices of its corners: the fan (0, 1, 2), (0, 2, 3) …
+    /// (0, n - 2, n - 1). Both readers cut faces this way, so that every level of detail has the faces of the model;
+    /// the decimation cuts a quad into the same two triangles, starting the second at corner 2.
+    /// </summary>
+    public static (int A, int B, int C) FanTriangle(int triangle) => (0, triangle + 1, triangle + 2);
+
+    /// <summary>
     /// The corners of the current face statement, given the vertices, texture coordinates and normals read so far.
     /// A relative (negative) index counts back from the last one read. A vertex or texture coordinate that is not
     /// there refuses the file; a normal that is not there is left out (-1), as both readers have always done.

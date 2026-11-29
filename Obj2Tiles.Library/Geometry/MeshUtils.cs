@@ -1,6 +1,5 @@
 ﻿using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Globalization;
 using Obj2Tiles.Library.Materials;
 
 namespace Obj2Tiles.Library.Geometry;
@@ -36,27 +35,22 @@ public class MeshUtils
             {
                 case "v":
                     reader.Require(3, "coordinates");
-                    vertices.Add(new Vertex3(
-                        double.Parse(segs[1], CultureInfo.InvariantCulture),
-                        double.Parse(segs[2], CultureInfo.InvariantCulture),
-                        double.Parse(segs[3], CultureInfo.InvariantCulture)));
+                    vertices.Add(new Vertex3(reader.Number(1, "coordinate"), reader.Number(2, "coordinate"),
+                        reader.Number(3, "coordinate")));
 
                     if (segs.Length >= 7)
                     {
                         // A vertex without a colour in a model with vertex colours is white, as in the decimation.
                         vertexColors.PadTo(vertices.Count - 1, White);
-                        vertexColors.Add(new RGB(
-                            double.Parse(segs[4], CultureInfo.InvariantCulture),
-                            double.Parse(segs[5], CultureInfo.InvariantCulture),
-                            double.Parse(segs[6], CultureInfo.InvariantCulture)));
+                        vertexColors.Add(new RGB(reader.Number(4, "colour"), reader.Number(5, "colour"),
+                            reader.Number(6, "colour")));
                     }
                     break;
                 case "vt":
                     reader.Require(2, "numbers");
 
-                    var vtx = new Vertex2(
-                        double.Parse(segs[1], CultureInfo.InvariantCulture),
-                        double.Parse(segs[2], CultureInfo.InvariantCulture));
+                    var vtx = new Vertex2(reader.Number(1, "texture coordinate"),
+                        reader.Number(2, "texture coordinate"));
 
                     // Wrap UV coordinates to [0, 1] range for mirroring/UDIM workflows (Issue #35).
                     // Only wrap values that are meaningfully outside [0,1] - a genuine UDIM/mirror
@@ -97,12 +91,12 @@ public class MeshUtils
                     if (corners.Length > 3 && texturedCorners > 0 && !hasTex)
                         throw reader.Refuse("the face has texture coordinates at some corners and not at others");
 
-                    // Fan triangulation for quads and n-gons (Issue #60)
-                    // Splits polygon v0-v1-v2-...-vN into triangles: (v0,v1,v2), (v0,v2,v3), ..., (v0,vN-1,vN)
-                    var c0 = corners[0];
-                    for (var fi = 1; fi < corners.Length - 1; fi++)
+                    // Every face is cut into the fan of triangles (Issue #60), as the decimation cuts the faces of
+                    // five corners or more.
+                    for (var t = 0; t < ObjStatementReader.TriangleCount(corners.Length); t++)
                     {
-                        var (c1, c2) = (corners[fi], corners[fi + 1]);
+                        var (a, b, c) = ObjStatementReader.FanTriangle(t);
+                        var (c0, c1, c2) = (corners[a], corners[b], corners[c]);
 
                         if (hasTex)
                         {

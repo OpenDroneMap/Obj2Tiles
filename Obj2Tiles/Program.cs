@@ -414,7 +414,7 @@ namespace Obj2Tiles
         }
 
         // The refusal of the input in ex, also when a stage running in parallel wrapped it.
-        private static InputRefusedException? InputRefusal(Exception ex) => ex switch
+        internal static InputRefusedException? InputRefusal(Exception ex) => ex switch
         {
             InputRefusedException refusal => refusal,
             AggregateException aggregate => aggregate.Flatten().InnerExceptions.OfType<InputRefusedException>()

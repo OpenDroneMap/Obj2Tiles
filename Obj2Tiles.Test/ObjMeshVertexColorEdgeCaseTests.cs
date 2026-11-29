@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using NUnit.Framework;
+using Obj2Tiles.Library;
 using Obj2Tiles.Stages.Model;
 using Shouldly;
 
@@ -10,7 +11,7 @@ namespace Obj2Tiles.Test;
 /// <summary>
 /// Tests for Copilot review corner cases on ObjMesh vertex color handling:
 /// 1. Mixed colored/non-colored vertices (index alignment)
-/// 2. Malformed alpha channel (TryParse resilience)
+/// 2. Malformed alpha channel (refused, naming the line)
 /// 3. Alpha round-trip preservation through WriteFile/ReadFile
 /// </summary>
 public class ObjMeshVertexColorEdgeCaseTests
@@ -113,23 +114,27 @@ public class ObjMeshVertexColorEdgeCaseTests
 
     #endregion
 
-    #region Fix 2: Malformed alpha — TryParse resilience
+    #region Fix 2: Malformed alpha — refused, naming the line
 
     [Test]
-    public void ReadFile_MalformedAlpha_DoesNotThrow()
+    public void ReadFile_MalformedAlpha_IsRefusedNamingTheLine()
     {
-        // alpha-colors.obj: v2 has "notanumber" as alpha → should NOT throw
-        // Before fix: float.Parse would throw FormatException
-        // After fix: float.TryParse returns 0 as default (and doesn't crash)
-        Should.NotThrow(() =>
+        // An alpha that is not a number was read as 0; like every number of the model it now refuses the file.
+        var file = Path.Combine(Path.GetTempPath(), "o2t-alpha-malformed-" + Guid.NewGuid().ToString("N") + ".obj");
+        File.WriteAllText(file, "v 0 0 0 1.0 0.0 0.0 0.5\nv 1 0 0 0.0 1.0 0.0 notanumber\nv 0.5 1 0 0.0 0.0 1.0\nf 1 2 3\n");
+        try
         {
-            var mesh = new ObjMesh();
-            mesh.ReadFile(Path.Combine(TestDataPath, "alpha-colors.obj"));
-        });
+            Should.Throw<InputRefusedException>(() => new ObjMesh().ReadFile(file)).Message
+                .ShouldBe($"{Path.GetFileName(file)} line 2: the colour \"notanumber\" is not a finite number.");
+        }
+        finally
+        {
+            File.Delete(file);
+        }
     }
 
     [Test]
-    public void ReadFile_MalformedAlpha_ParsesOtherComponentsCorrectly()
+    public void ReadFile_Alpha_ParsesEveryComponent()
     {
         var mesh = new ObjMesh();
         mesh.ReadFile(Path.Combine(TestDataPath, "alpha-colors.obj"));
@@ -137,18 +142,10 @@ public class ObjMeshVertexColorEdgeCaseTests
         mesh.VertexColors.ShouldNotBeNull();
         mesh.VertexColors!.Length.ShouldBe(mesh.Vertices!.Length);
 
-        // v1: (1, 0, 0, 0.5) — valid alpha
-        // v2: (0, 1, 0, 0) — malformed alpha defaults to 0 via TryParse
-        // v3: (0, 0, 1, 1) — no alpha field, defaults to 1
-
-        // All RGB components should be parsed correctly regardless of alpha issues
-        var hasRed = mesh.VertexColors.Any(c => Math.Abs(c.x - 1f) < 0.01f && Math.Abs(c.y) < 0.01f);
-        var hasGreen = mesh.VertexColors.Any(c => Math.Abs(c.y - 1f) < 0.01f && Math.Abs(c.x) < 0.01f);
-        var hasBlue = mesh.VertexColors.Any(c => Math.Abs(c.z - 1f) < 0.01f && Math.Abs(c.x) < 0.01f);
-
-        hasRed.ShouldBeTrue("Red vertex RGB should be parsed correctly");
-        hasGreen.ShouldBeTrue("Green vertex RGB should be parsed correctly");
-        hasBlue.ShouldBeTrue("Blue vertex RGB should be parsed correctly");
+        // v1: (1, 0, 0, 0.5), v2: (0, 1, 0, 0), v3: (0, 0, 1, 1) — no alpha field, defaults to 1
+        mesh.VertexColors.ShouldContain(c => c.x == 1f && c.y == 0f && c.z == 0f && c.w == 0.5f);
+        mesh.VertexColors.ShouldContain(c => c.x == 0f && c.y == 1f && c.z == 0f && c.w == 0f);
+        mesh.VertexColors.ShouldContain(c => c.x == 0f && c.y == 0f && c.z == 1f && c.w == 1f);
     }
 
     #endregion

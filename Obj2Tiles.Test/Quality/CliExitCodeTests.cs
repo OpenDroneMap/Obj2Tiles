@@ -35,4 +35,70 @@ public class CliExitCodeTests
         run.Stderr.Trim().ShouldBe("model.obj has no faces to tile: it may be empty or not an OBJ model.");
         Directory.Exists(output).ShouldBeFalse("a refused run must not leave its output folder");
     }
+
+    // A statement that cannot be read is refused with exit code 2 and its line, whichever stage reads it first.
+    [TestCase("missing-vertex", "v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 9\n",
+        "model.obj line 4: the face uses vertex 9, but only 3 vertices come before it.")]
+    [TestCase("nan", "v NaN 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 3\n",
+        "model.obj line 1: the coordinate \"NaN\" is not a finite number.")]
+    [TestCase("overflow", "v 1e400 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 3\n",
+        "model.obj line 1: the coordinate \"1e400\" is not a finite number.")]
+    [TestCase("not-a-number", "v 0 0 0\nv 1 0 0\nv 1 1 abc\nf 1 2 3\n",
+        "model.obj line 3: the coordinate \"abc\" is not a finite number.")]
+    public void StatementThatCannotBeRead_isRefusedWithExitCode2AndItsLine(string name, string content, string message)
+    {
+        var folder = CliHarness.FreshOutputFolder("unreadable-" + name);
+        var input = Path.Combine(folder, "model.obj");
+        File.WriteAllText(input, content);
+
+        var run = CliHarness.RunCli(new[] { input, Path.Combine(folder, "out"), "--local" }, workingDir: folder);
+
+        run.ExitCode.ShouldBe(2, run.Tail);
+        run.Stderr.Trim().ShouldBe(message);
+    }
+
+    [Test]
+    public void RefusedRun_keepsAnOutputFolderThatWasThereBefore()
+    {
+        var folder = CliHarness.FreshOutputFolder("refused-existing-output");
+        var input = Path.Combine(folder, "model.obj");
+        File.WriteAllText(input, "");
+        var output = Path.Combine(folder, "out");
+        Directory.CreateDirectory(output);
+
+        var run = CliHarness.RunCli(new[] { input, output, "--local" }, workingDir: folder);
+
+        run.ExitCode.ShouldBe(2, run.Tail);
+        Directory.Exists(output).ShouldBeTrue("the run did not make the output folder, so it must not remove it");
+    }
+
+    [Test]
+    public void ModelOfFacesWithFiveCorners_isTiled()
+    {
+        // The decimation left such faces out, so the model was taken for one without faces.
+        var folder = CliHarness.FreshOutputFolder("pentagons");
+        var input = Path.Combine(folder, "model.obj");
+        File.WriteAllText(input, "v 0 0 0\nv 1 0 0\nv 2 1 0\nv 1 2 0\nv 0 1 0\nv 0 1 1\nf 1 2 3 4 5\nf 1 2 3 4 6\n");
+        var output = Path.Combine(folder, "out");
+
+        var run = CliHarness.RunCli(new[] { input, output, "--local", "--lods", "2" }, workingDir: folder);
+
+        run.ExitCode.ShouldBe(0, run.Tail);
+        File.ReadAllText(Path.Combine(output, "tileset.json")).ShouldNotContain("Infinity");
+    }
+
+    [Test]
+    public void ModelOfAQuadAndItsTwoTriangles_isTiled()
+    {
+        // A quad followed by the two triangles it is made of: cut into the fan, the quad repeated them exactly and
+        // the decimation left no triangle, so the tileset's geometric error was not finite.
+        var folder = CliHarness.FreshOutputFolder("quad-and-its-triangles");
+        var input = Path.Combine(folder, "model.obj");
+        File.WriteAllText(input, "v 0 0 0\nv 1 0 0\nv 1 1 0.1\nv 0 1 0\nf 4 3 2 1\nf 4 3 2\nf 4 2 1\n");
+        var output = Path.Combine(folder, "out");
+
+        var run = CliHarness.RunCli(new[] { input, output, "--local", "--lods", "3" }, workingDir: folder);
+
+        run.ExitCode.ShouldBe(0, run.Tail);
+    }
 }
