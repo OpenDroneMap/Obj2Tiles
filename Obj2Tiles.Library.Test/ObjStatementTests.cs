@@ -1,4 +1,5 @@
 using System.IO;
+using System.Linq;
 using NUnit.Framework;
 using Obj2Tiles.Library.Geometry;
 using Obj2Tiles.Library.Materials;
@@ -29,6 +30,15 @@ public class ObjStatementTests
     public void Tokens_AreSeparatedBySpacesTabsOrLineEnds(string line, string[] tokens)
     {
         ObjStatement.Tokens(line).ShouldBe(tokens);
+    }
+
+    // The corners of each triangle, three by three.
+    [TestCase(3, new[] { 0, 1, 2 })]
+    [TestCase(4, new[] { 0, 1, 2, 0, 2, 3 })]
+    [TestCase(6, new[] { 0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5 })]
+    public void Fan_IsTheTrianglesFromTheFirstCorner(int corners, int[] triangles)
+    {
+        ObjStatement.Fan(corners).SelectMany(t => new[] { t.A, t.B, t.C }).ShouldBe(triangles);
     }
 
     [Test]
