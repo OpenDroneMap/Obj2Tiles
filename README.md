@@ -480,6 +480,7 @@ The OBJ parser handles the following format features:
 - Stop the pipeline at any stage with the `--stage` flag.
 - Keep intermediate files with `--keep-intermediate` for debugging.
 - Use `--use-system-temp` to store intermediate files in the system temp folder.
+- Decoded source textures are kept among the intermediate files, in files mapped into memory, rather than in memory: an 8192x8192 texture takes 256 MB decoded, and the splitting stage reads every texture of the model. The operating system keeps in memory the parts being read and drops the rest when memory runs short, so a model with dozens of large textures fits in a few GB of memory. The files take that much disk space while the splitting stage runs and are deleted after it. Keep the intermediate files on a disk: on a file system held in memory, such as a `tmpfs` `/tmp` with `--use-system-temp`, they take memory again. [`tools/synthetic-model`](tools/synthetic-model/README.md) measures time and memory.
 
 ## Gallery
 

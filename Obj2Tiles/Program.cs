@@ -163,6 +163,7 @@ namespace Obj2Tiles
 
             string? destFolderDecimation = null;
             string? destFolderSplit = null;
+            string? destFolderTextures = null;
             string? errorMessage = null;
 
             try
@@ -195,6 +196,11 @@ namespace Obj2Tiles
                 destFolderSplit = opts.StopAt == Stage.Splitting
                     ? opts.Output
                     : createTempFolder($"{pipelineId}-obj2tiles-split");
+
+                // The decoded source textures are kept in files beside the other intermediate files, so a
+                // model with many large texture pages does not need their decoded size in memory.
+                destFolderTextures = createTempFolder($"{pipelineId}-obj2tiles-textures");
+                TexturesCache.UseScratchFolder(destFolderTextures);
 
                 Console.WriteLine(
                     $" ?> Keep original textures: {opts.KeepOriginalTextures}, Single material per part: {opts.SingleMaterialPerPart}, Split strategy: {opts.SplitPointStrategy}");
@@ -291,6 +297,10 @@ namespace Obj2Tiles
                         Console.WriteLine($" !> Could not compress root mesh ({ex.Message}); using full-resolution coarsest mesh.");
                     }
 
+                    // With --single-material-per-part the root's atlas reads the source textures again, and the
+                    // root's textures decoded in memory leave ImageSharp's pooled buffers behind.
+                    TexturesCache.Clear();
+                    Configuration.Default.MemoryAllocator.ReleaseRetainedResources();
                     progress?.Report("root", 1, 1);
                 }
 
@@ -347,6 +357,10 @@ namespace Obj2Tiles
             }
             finally
             {
+                // Closes the files of the textures, which deletes them, also after a failed split: a platform
+                // that locks a file mapped into memory would not delete its folder below.
+                TexturesCache.Clear();
+
                 Console.WriteLine();
                 var outcome = Environment.ExitCode == 0 ? "completed" : "failed";
                 Console.WriteLine(" => Pipeline {0} in {1}", outcome, swg.Elapsed);
@@ -373,6 +387,9 @@ namespace Obj2Tiles
 
                         if (destFolderSplit != null && destFolderSplit != opts.Output)
                             Directory.Delete(destFolderSplit, true);
+
+                        if (destFolderTextures != null)
+                            Directory.Delete(destFolderTextures, true);
 
                         if (produce3tz && Directory.Exists(tilesetOutput))
                             Directory.Delete(tilesetOutput, true);
