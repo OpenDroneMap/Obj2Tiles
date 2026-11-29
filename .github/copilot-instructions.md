@@ -17,7 +17,7 @@ CLI (Program.cs + Options.cs)  ← CommandLineParser
                             └─ Obj2Tiles/Tiles/B3dm (GLB→B3DM wrapper)
 ```
 
-**Key design decision**: Two independent OBJ parsers are used by the pipeline — `Stages/Model/ObjMesh` (used only by decimation to interface with `MeshDecimatorCore`) and `Obj2Tiles.Library/Geometry/MeshUtils.LoadMesh` (used by splitting, returns `IMesh`). Do not mix them. Both read the user's file (the splitting reads it as LOD-0), so both read statements through `Obj2Tiles.Library/ObjStatementReader`, which holds the rules they share: face corners, and refusing a statement neither can use with an `InputRefusedException` naming the file and line (exit code 2). A third parser, `Obj2Gltf/WaveFront/ObjParser.cs`, belongs to the Obj2Gltf conversion library.
+**Key design decision**: Two independent OBJ parsers are used by the pipeline — `Stages/Model/ObjMesh` (used only by decimation to interface with `MeshDecimatorCore`) and `Obj2Tiles.Library/Geometry/MeshUtils.LoadMesh` (used by splitting, returns `IMesh`). Do not mix them. Both read the user's file (the splitting reads it as LOD-0), so both read statements through `Obj2Tiles.Library/ObjStatementReader`, which holds the rules they share: face corners, numbers (a word that is not a finite number refuses the file), the fan a face of five corners or more is cut into, and refusing a statement neither can use with an `InputRefusedException` naming the file and line (exit code 2). A third parser, `Obj2Gltf/WaveFront/ObjParser.cs`, belongs to the Obj2Gltf conversion library.
 
 ### Project Structure
 

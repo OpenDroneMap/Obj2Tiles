@@ -331,9 +331,9 @@ namespace Obj2Tiles.Stages.Model
                     {
                         reader.Require(3, "coordinates");
 
-                        double.TryParse(lineSplit[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var x);
-                        double.TryParse(lineSplit[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var y);
-                        double.TryParse(lineSplit[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var z);
+                        var x = reader.Number(1, "coordinate");
+                        var y = reader.Number(2, "coordinate");
+                        var z = reader.Number(3, "coordinate");
                         readVertexList.Add(new Vector3d(x, y, z));
 
                         if (lineSplit.Length >= 7)
@@ -341,12 +341,10 @@ namespace Obj2Tiles.Stages.Model
                             readColorList ??= new List<Vector4>(VertexInitialCapacity);
                             // Back-fill default white for any previous vertices that had no color
                             readColorList.PadTo(readVertexList.Count - 1, White);
-                            float.TryParse(lineSplit[4], NumberStyles.Float, CultureInfo.InvariantCulture, out var cr);
-                            float.TryParse(lineSplit[5], NumberStyles.Float, CultureInfo.InvariantCulture, out var cg);
-                            float.TryParse(lineSplit[6], NumberStyles.Float, CultureInfo.InvariantCulture, out var cb);
-                            var ca = 1f;
-                            if (lineSplit.Length >= 8)
-                                float.TryParse(lineSplit[7], NumberStyles.Float, CultureInfo.InvariantCulture, out ca);
+                            var cr = reader.Float(4, "colour");
+                            var cg = reader.Float(5, "colour");
+                            var cb = reader.Float(6, "colour");
+                            var ca = lineSplit.Length >= 8 ? reader.Float(7, "colour") : 1f;
                             readColorList.Add(new Vector4(cr, cg, cb, ca));
                         }
                         else if (readColorList != null)
@@ -366,9 +364,9 @@ namespace Obj2Tiles.Stages.Model
 
                         readNormalList ??= new List<Vector3>(VertexInitialCapacity);
 
-                        float.TryParse(lineSplit[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var f0);
-                        float.TryParse(lineSplit[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var f1);
-                        float.TryParse(lineSplit[3], NumberStyles.Float, CultureInfo.InvariantCulture, out var f2);
+                        var f0 = reader.Float(1, "normal");
+                        var f1 = reader.Float(2, "normal");
+                        var f2 = reader.Float(3, "normal");
                         readNormalList.Add(new Vector3(f0, f1, f2));
                     }
                     else if (string.Equals(firstPart, "vt"))
@@ -378,11 +376,11 @@ namespace Obj2Tiles.Stages.Model
                         readTexCoordList ??= new List<Vector3>(VertexInitialCapacity);
 
                         float f2;
-                        float.TryParse(lineSplit[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var f0);
-                        float.TryParse(lineSplit[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var f1);
+                        var f0 = reader.Float(1, "texture coordinate");
+                        var f1 = reader.Float(2, "texture coordinate");
                         if (lineSplit.Length > 3)
                         {
-                            float.TryParse(lineSplit[3], NumberStyles.Float, CultureInfo.InvariantCulture, out f2);
+                            f2 = reader.Float(3, "texture coordinate");
 
                             if (!texCoordsAre3D && f2 != 0f)
                             {
@@ -434,11 +432,18 @@ namespace Obj2Tiles.Stages.Model
                             }
                         }
 
-                        foreach (var (a, b, c) in ObjStatement.Fan(tempFaceList.Count))
+                        // A quad is cut along its 0-2 diagonal as it always was: the same triangles as the fan, in an
+                        // order the decimated levels of quad models depend on. A face of five corners or more is cut
+                        // into the fan the splitting cuts it into, so that the decimated levels keep it too.
+                        if (tempFaceList.Count == 4)
                         {
-                            triangleIndexList.Add(tempFaceList[a]);
-                            triangleIndexList.Add(tempFaceList[b]);
-                            triangleIndexList.Add(tempFaceList[c]);
+                            AddTriangle(0, 1, 2);
+                            AddTriangle(2, 3, 0);
+                        }
+                        else
+                        {
+                            foreach (var (a, b, c) in ObjStatement.Fan(tempFaceList.Count))
+                                AddTriangle(a, b, c);
                         }
                     }
                     else if (string.Equals(firstPart, "g"))
@@ -462,6 +467,14 @@ namespace Obj2Tiles.Stages.Model
             }
 
             CloseSubMesh();
+
+            // The triangle of the current face's corners a, b and c.
+            void AddTriangle(int a, int b, int c)
+            {
+                triangleIndexList.Add(tempFaceList[a]);
+                triangleIndexList.Add(tempFaceList[b]);
+                triangleIndexList.Add(tempFaceList[c]);
+            }
 
             // The faces read since the last usemtl make a sub-mesh of the material they were read with: a sub-mesh
             // and its material are recorded together, so faces before the first usemtl (no material), a usemtl

@@ -72,6 +72,37 @@ public sealed class ObjStatementReader : IDisposable
     }
 
     /// <summary>
+    /// The number that is word <paramref name="word"/> of the current statement (<see cref="Require"/> it first). A
+    /// word that is not a number ("abc", or "1,5" from a comma-decimal locale), NaN or an infinity, also a number too
+    /// large for a double such as 1e400, refuses the file: such a coordinate gave a tileset with "Infinity" or "NaN"
+    /// bounds, and the two readers took a word that is not a number differently (0 and an exception).
+    /// </summary>
+    public double Number(int word, string what)
+    {
+        if (!double.TryParse(Words[word], NumberStyles.Float, CultureInfo.InvariantCulture, out var number) ||
+            !double.IsFinite(number))
+            throw NotANumber(word, what);
+
+        return number;
+    }
+
+    /// <summary>
+    /// <see cref="Number"/> for a reader that keeps the number as a float, which also refuses a number too large for
+    /// a float (about 3.4e38).
+    /// </summary>
+    public float Float(int word, string what)
+    {
+        var number = (float)Number(word, what);
+        if (!float.IsFinite(number))
+            throw NotANumber(word, what);
+
+        return number;
+    }
+
+    private InputRefusedException NotANumber(int word, string what) =>
+        Refuse($"the {what} \"{Words[word]}\" is not a finite number");
+
+    /// <summary>
     /// The corners of the current face statement, given the vertices, texture coordinates and normals read so far.
     /// A relative (negative) index counts back from the last one read. A vertex or texture coordinate that is not
     /// there refuses the file; a normal that is not there is left out (-1), as both readers have always done.

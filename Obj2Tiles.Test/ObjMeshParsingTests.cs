@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using NUnit.Framework;
+using Obj2Tiles.Library;
 using Obj2Tiles.Stages.Model;
 using Shouldly;
 
@@ -339,5 +340,69 @@ public class ObjMeshParsingTests
 
         mesh.SubMeshMaterials.ShouldBe(new[] { "Paint 1  Carmine", "Body" });
         RoundTrip(mesh).SubMeshMaterials.ShouldBe(new[] { "Paint 1  Carmine", "Body" });
+    }
+
+    // --- Faces cut into triangles, and statements refused, as by the splitting's reader ---
+
+    [Test]
+    public void ReadFile_FaceWithFiveCorners_IsCutIntoThreeTriangles()
+    {
+        // A face of five corners or more was left out, so a model of such faces had none to decimate.
+        var mesh = ReadText("v 0 0 0\nv 1 0 0\nv 2 1 0\nv 1 2 0\nv 0 1 0\nf 1 2 3 4 5\n");
+
+        mesh.SubMeshIndices!.Single().ShouldBe(new[] { 0, 1, 2, 0, 2, 3, 0, 3, 4 });
+    }
+
+    [Test]
+    public void ReadFile_QuadFace_KeepsTheTriangleOrderTheDecimatedLevelsDependOn()
+    {
+        // The fan order (0, 2, 3) for the second triangle changed the decimated levels of every quad model, and
+        // decimated a quad that repeats the model's two triangles to none.
+        var mesh = ReadText("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nf 1 2 3 4\n");
+
+        mesh.SubMeshIndices!.Single().ShouldBe(new[] { 0, 1, 2, 2, 3, 0 });
+    }
+
+    [Test]
+    public void ReadFile_FacesOfEverySize_GiveTheTrianglesOfTheSplittingsReader()
+    {
+        const string obj = "v 0 0 0\nv 1 0 0\nv 2 1 0\nv 1 2 0\nv 0 1 0\nv 0 2 1\n" +
+                           "f 1 2 3\nf 1 2 3 4\nf 1 2 3 4 5\nf 1 2 3 4 5 6\n";
+        var file = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(file, obj);
+            var mesh = new ObjMesh();
+            mesh.ReadFile(file);
+
+            var triangles = mesh.SubMeshIndices!.Sum(s => s.Length) / 3;
+            triangles.ShouldBe(1 + 2 + 3 + 4);
+            triangles.ShouldBe(Obj2Tiles.Library.Geometry.MeshUtils.LoadMesh(file).FacesCount);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Test]
+    public void ReadFile_FaceUsingAVertexThatIsNotThere_IsRefusedNamingTheLine()
+    {
+        Should.Throw<InputRefusedException>(() => ReadText("v 0 0 0\nv 1 0 0\nv 1 1 0\nf 1 2 9\n")).Message
+            .ShouldEndWith(" line 4: the face uses vertex 9, but only 3 vertices come before it.");
+    }
+
+    // Every number the decimation reads must be finite: a NaN or infinite coordinate gave a tileset with "Infinity"
+    // or "NaN" bounds, and a word that is not a number was read as 0.
+    [TestCase("v NaN 0 0", "coordinate \"NaN\"")]
+    [TestCase("v 0 0 abc", "coordinate \"abc\"")]
+    [TestCase("v 0 0 0 1 1 1 x", "colour \"x\"")]
+    [TestCase("vn nan nan nan", "normal \"nan\"")]
+    [TestCase("vn 0 0 1e39", "normal \"1e39\"")]
+    [TestCase("vt 0 0 1e39", "texture coordinate \"1e39\"")]
+    public void ReadFile_NumberThatIsNotFinite_IsRefusedNamingTheLine(string statement, string what)
+    {
+        Should.Throw<InputRefusedException>(() => ReadText("v 0 0 0\n" + statement + "\n")).Message
+            .ShouldEndWith($" line 2: the {what} is not a finite number.");
     }
 }

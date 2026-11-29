@@ -1,6 +1,5 @@
 ﻿using System.Collections.Concurrent;
 using System.Diagnostics;
-using System.Globalization;
 using Obj2Tiles.Library.Materials;
 
 namespace Obj2Tiles.Library.Geometry;
@@ -36,27 +35,22 @@ public class MeshUtils
             {
                 case "v":
                     reader.Require(3, "coordinates");
-                    vertices.Add(new Vertex3(
-                        double.Parse(segs[1], CultureInfo.InvariantCulture),
-                        double.Parse(segs[2], CultureInfo.InvariantCulture),
-                        double.Parse(segs[3], CultureInfo.InvariantCulture)));
+                    vertices.Add(new Vertex3(reader.Number(1, "coordinate"), reader.Number(2, "coordinate"),
+                        reader.Number(3, "coordinate")));
 
                     if (segs.Length >= 7)
                     {
                         // A vertex without a colour in a model with vertex colours is white, as in the decimation.
                         vertexColors.PadTo(vertices.Count - 1, White);
-                        vertexColors.Add(new RGB(
-                            double.Parse(segs[4], CultureInfo.InvariantCulture),
-                            double.Parse(segs[5], CultureInfo.InvariantCulture),
-                            double.Parse(segs[6], CultureInfo.InvariantCulture)));
+                        vertexColors.Add(new RGB(reader.Number(4, "colour"), reader.Number(5, "colour"),
+                            reader.Number(6, "colour")));
                     }
                     break;
                 case "vt":
                     reader.Require(2, "numbers");
 
-                    var vtx = new Vertex2(
-                        double.Parse(segs[1], CultureInfo.InvariantCulture),
-                        double.Parse(segs[2], CultureInfo.InvariantCulture));
+                    var vtx = new Vertex2(reader.Number(1, "texture coordinate"),
+                        reader.Number(2, "texture coordinate"));
 
                     // Wrap UV coordinates to [0, 1] range for mirroring/UDIM workflows (Issue #35).
                     // Only wrap values that are meaningfully outside [0,1] - a genuine UDIM/mirror
