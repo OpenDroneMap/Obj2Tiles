@@ -262,9 +262,13 @@ public static partial class StagesFacade
     }
 
     // Newtonsoft writes a number that is not finite as the string "Infinity" or "NaN", which no 3D Tiles reader
-    // takes. The model that gave one, a file without faces, is refused before the decimation, so one here is a fault
-    // of Obj2Tiles rather than of its input, and the run fails with exit code 1.
-    // NOTE: no input reaches this check since files without faces are refused, so no test covers it.
+    // takes. The models that gave one, a file without faces and a file without a face with an area (a LOD decimated
+    // to no faces), are refused before the decimation, so one here is a fault of Obj2Tiles rather than of its input,
+    // and the run fails with exit code 1.
+    // NOTE: three inputs are known to reach it, and no test covers them: a coordinate that is not a finite number
+    // ("nan", "inf"), which the OBJ readers take as written; a model of very few faces that the decimation reduces to
+    // none although one has an area (one face with an area and one without, at --lods 2); and coordinates so large
+    // (1e308) that their differences overflow.
     private static void EnsureFinite(Tileset tileset)
     {
         if (!double.IsFinite(tileset.GeometricError))

@@ -21,15 +21,21 @@ public static partial class StagesFacade
         var sourceObjMesh = new ObjMesh();
         sourceObjMesh.ReadFile(sourcePath);
 
+        var fileName = Path.GetFileName(sourcePath);
+
         // An empty file, or one that is not an OBJ model (a web page saved under its name has no statement an OBJ
         // reader knows), has nothing to tile; tiling it wrote a tileset whose geometric error was "Infinity".
-        if (sourceObjMesh.SubMeshIndices is not { Length: > 0 })
+        if (sourceObjMesh.SubMeshIndices is not { Length: > 0 } subMeshes)
+            throw new InputRefusedException($"{fileName} has no faces to tile: it may be empty or not an OBJ model.");
+
+        // The decimation drops a face without area, so a model of only such faces gives a LOD without faces, and
+        // the root tile made from it had the same "Infinity".
+        if (!HasFaceWithArea(sourceObjMesh.Vertices!, subMeshes))
             throw new InputRefusedException(
-                $"{Path.GetFileName(sourcePath)} has no faces to tile: it may be empty or not an OBJ model.");
+                $"{fileName} has no face with an area to tile: the corners of each face are at one point or on one line.");
 
         var bounds = sourceObjMesh.Bounds;
 
-        var fileName = Path.GetFileName(sourcePath);
         var originalSourceFile = Path.Combine(destPath, fileName);
         File.Copy(sourcePath, originalSourceFile, true);
 
@@ -68,6 +74,27 @@ public static partial class StagesFacade
 
     }
 
+
+    // Whether a triangle of the sub-meshes has an area: the cross product of two of its edges is not zero. A model
+    // that tiles has one among its first faces, so this stops there. A corner that is not a finite number gives no
+    // area either.
+    private static bool HasFaceWithArea(Vector3d[] vertices, int[][] subMeshes)
+    {
+        foreach (var triangles in subMeshes)
+        {
+            for (var i = 0; i + 2 < triangles.Length; i += 3)
+            {
+                var a = vertices[triangles[i]];
+                var ab = vertices[triangles[i + 1]] - a;
+                var ac = vertices[triangles[i + 2]] - a;
+                Vector3d.Cross(ref ab, ref ac, out var normal);
+                if (normal.MagnitudeSqr > 0)
+                    return true;
+            }
+        }
+
+        return false;
+    }
 
     private static void InternalDecimate(ObjMesh sourceObjMesh, string destPath, float quality, DecimationMode mode)
     {
