@@ -33,7 +33,7 @@ Obj2Tiles [options] <input.obj> <output>
 |------|---------|
 | `0` | The tileset was written |
 | `1` | The run failed: an invalid option, an error while reading or writing, or a fault of Obj2Tiles |
-| `2` | The input cannot be tiled: it is empty or not an OBJ model, a statement in it cannot be read, or `--strict` refused what tiling it would leave out. Nothing is written, and stderr has one line saying why, naming the file and line, e.g. `model.obj line 12: the face uses vertex 99, but only 8 vertices come before it.` |
+| `2` | The input cannot be tiled: it is empty or not an OBJ model, none of its faces has an area, a statement in it cannot be read, or `--strict` refused what tiling it would leave out. Nothing is written, and stderr has one line saying why, naming the file and line, e.g. `model.obj line 12: the face uses vertex 99, but only 8 vertices come before it.` |
 
 ## Command line parameters
 
