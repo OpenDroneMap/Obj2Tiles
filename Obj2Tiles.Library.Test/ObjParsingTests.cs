@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using NUnit.Framework;
 using Obj2Tiles.Common;
+using Obj2Tiles.Library;
 using Obj2Tiles.Library.Geometry;
 using Shouldly;
 
@@ -148,12 +149,12 @@ public class ObjParsingTests
     [Test]
     public void LoadMesh_CstypeElement_StillThrows()
     {
-        // Curvilinear elements remain unsupported and should still throw
+        // Curvilinear elements remain unsupported: they refuse the model, naming the line
         var tempFile = Path.GetTempFileName();
         try
         {
             File.WriteAllText(tempFile, "v 0 0 0\nv 1 0 0\nv 0.5 1 0\ncstype bezier\nf 1 2 3\n");
-            Should.Throw<NotSupportedException>(() => MeshUtils.LoadMesh(tempFile));
+            Should.Throw<InputRefusedException>(() => MeshUtils.LoadMesh(tempFile)).Message.ShouldContain("line 4");
         }
         finally
         {
@@ -198,11 +199,11 @@ public class ObjParsingTests
     }
 
     [Test]
-    public void LoadMesh_MissingMtlFile_ThrowsFileNotFound()
+    public void LoadMesh_MissingMtlFile_IsRefused()
     {
-        // mtllib points to a non-existent file → should throw (not "Access denied")
-        Should.Throw<FileNotFoundException>(() =>
-            MeshUtils.LoadMesh(Path.Combine(TestDataPath, "mtllib-missing.obj")));
+        // mtllib points to a non-existent file → the model is refused, naming the file (not "Access denied")
+        Should.Throw<InputRefusedException>(() =>
+            MeshUtils.LoadMesh(Path.Combine(TestDataPath, "mtllib-missing.obj"))).Message.ShouldContain("material library");
     }
 
     // --- Leading whitespace handling ---

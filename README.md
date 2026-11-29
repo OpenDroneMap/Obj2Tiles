@@ -27,6 +27,14 @@ Obj2Tiles [options] <input.obj> <output>
 
 `<output>` is either a folder (a loose `tileset.json` + tiles tree) or a path ending in `.3tz`, which produces a single [3D Tiles Archive](#output-format) file.
 
+### Exit codes
+
+| Code | Meaning |
+|------|---------|
+| `0` | The tileset was written |
+| `1` | The run failed: an invalid option, an error while reading or writing, or a fault of Obj2Tiles |
+| `2` | The input cannot be tiled: it is empty or not an OBJ model, or a statement in it cannot be read. Nothing is written, and stderr has one line saying why, naming the file and line, e.g. `model.obj line 12: the face uses vertex 99, but only 8 vertices come before it.` |
+
 ## Command line parameters
 
 ### Input / Output

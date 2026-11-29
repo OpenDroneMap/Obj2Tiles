@@ -166,6 +166,9 @@ namespace Obj2Tiles
             string? destFolderTextures = null;
             string? errorMessage = null;
 
+            // A failed run removes the output folder it made, when nothing is left in it.
+            var outputFolderExisted = Directory.Exists(tempBase);
+
             try
             {
                 // The folders are made inside the try: an output that cannot be created fails the run
@@ -292,7 +295,7 @@ namespace Obj2Tiles
                         if (compressedRoot != null)
                             rootSourceObj = compressedRoot;
                     }
-                    catch (Exception ex)
+                    catch (Exception ex) when (InputRefusal(ex) == null)
                     {
                         Console.WriteLine($" !> Could not compress root mesh ({ex.Message}); using full-resolution coarsest mesh.");
                     }
@@ -346,11 +349,18 @@ namespace Obj2Tiles
                     Console.WriteLine($" ?> 3TZ archive created with {entryCount} entries");
                 }
             }
+            catch (Exception ex) when (InputRefusal(ex) is { } refusal)
+            {
+                // The input cannot be tiled: exit code 2 and one line on stderr for the person who made the file,
+                // so a caller can tell a file to fix from a failed run to retry (exit code 1).
+                Console.Error.WriteLine(refusal.Message);
+                Environment.ExitCode = 2;
+                errorMessage = refusal.Message;
+            }
             catch (Exception ex)
             {
                 // Signal failure to the caller: without a non-zero exit code a failed conversion
-                // (e.g. a missing .mtl dependency) would look successful to batch/CI callers even
-                // though no output was produced.
+                // would look successful to batch/CI callers even though no output was produced.
                 Console.Error.WriteLine(" !> Exception: {0}", ex.Message);
                 Environment.ExitCode = 1;
                 errorMessage = ex.Message;
@@ -397,6 +407,10 @@ namespace Obj2Tiles
                         if (!opts.UseSystemTempFolder && Directory.Exists(tmpFolder))
                             Directory.Delete(tmpFolder, true);
 
+                        if (Environment.ExitCode != 0 && !outputFolderExisted && Directory.Exists(tempBase) &&
+                            !Directory.EnumerateFileSystemEntries(tempBase).Any())
+                            Directory.Delete(tempBase);
+
                         Console.WriteLine(" ?> Cleaning up ok");
                     }
                     catch (Exception ex)
@@ -415,6 +429,15 @@ namespace Obj2Tiles
                     progress?.Error(errorMessage ?? "Pipeline failed");
             }
         }
+
+        // The refusal of the input in ex, also when a stage running in parallel wrapped it.
+        private static InputRefusedException? InputRefusal(Exception ex) => ex switch
+        {
+            InputRefusedException refusal => refusal,
+            AggregateException aggregate => aggregate.Flatten().InnerExceptions.OfType<InputRefusedException>()
+                .FirstOrDefault(),
+            _ => null
+        };
 
         internal static bool CheckOptions(Options opts) => OptionsError(opts) == null;
 
