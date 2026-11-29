@@ -133,6 +133,20 @@ public class ModelEdgeCaseQualityTests
         TilesetInspector.TrianglesByMaterial(output, "LOD-0").Values.Sum().ShouldBe(2 * GridTriangles);
     }
 
+    // As Blender writes n-gons: faces of six corners, four triangles each. Every vertex of a hexagon is on its
+    // border, which the decimation keeps above 20 % quality, so the coarsest level holds every triangle as well.
+    [Test]
+    public void FacesOfMoreThanFourCorners_areInEveryLevel()
+    {
+        const int hexagons = 10;
+        using var dataset = QualityDataset.Generated("hexagons", new ObjBuilder().Hexagons(hexagons).ToString());
+
+        var output = Run("hexagons", dataset, lods: 2, divisions: 0);
+
+        for (var lod = 0; lod < 2; lod++)
+            TilesetInspector.TrianglesByMaterial(output, $"LOD-{lod}").Values.Sum().ShouldBe(4 * hexagons, $"LOD-{lod}");
+    }
+
     private sealed class ObjBuilder
     {
         private readonly StringBuilder _obj = new();
@@ -178,6 +192,26 @@ public class ModelEdgeCaseQualityTests
             {
                 _obj.Append($"f {Corner(i, j)} {Corner(i + 1, j)} {Corner(i + 1, j + 1)}\n");
                 _obj.Append($"f {Corner(i, j)} {Corner(i + 1, j + 1)} {Corner(i, j + 1)}\n");
+            }
+
+            return this;
+        }
+
+        // Hexagons in a row, each one face of six corners with vertices of its own.
+        public ObjBuilder Hexagons(int count)
+        {
+            for (var h = 0; h < count; h++)
+            {
+                var first = _vertices + 1;
+                for (var corner = 0; corner < 6; corner++)
+                {
+                    var angle = Math.PI / 3 * corner;
+                    _obj.Append(FormattableString.Invariant(
+                        $"v {2 * h + 0.9 * Math.Cos(angle)} {0.9 * Math.Sin(angle)} {0.1 * (corner % 2)}\n"));
+                }
+
+                _vertices += 6;
+                _obj.Append("f ").AppendJoin(' ', Enumerable.Range(first, 6)).Append('\n');
             }
 
             return this;

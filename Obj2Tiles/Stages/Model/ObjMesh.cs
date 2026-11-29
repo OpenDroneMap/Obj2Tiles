@@ -492,20 +492,11 @@ namespace Obj2Tiles.Stages.Model
                             }
                         }
 
-                        // Convert into triangles (currently we only support triangles and quads)
-                        int faceIndexCount = tempFaceList.Count;
-                        if (faceIndexCount >= 3 && faceIndexCount < 5)
+                        foreach (var (a, b, c) in ObjStatement.Fan(tempFaceList.Count))
                         {
-                            triangleIndexList.Add(tempFaceList[0]);
-                            triangleIndexList.Add(tempFaceList[1]);
-                            triangleIndexList.Add(tempFaceList[2]);
-
-                            if (faceIndexCount > 3)
-                            {
-                                triangleIndexList.Add(tempFaceList[2]);
-                                triangleIndexList.Add(tempFaceList[3]);
-                                triangleIndexList.Add(tempFaceList[0]);
-                            }
+                            triangleIndexList.Add(tempFaceList[a]);
+                            triangleIndexList.Add(tempFaceList[b]);
+                            triangleIndexList.Add(tempFaceList[c]);
                         }
                     }
                     else if (string.Equals(firstPart, "g"))
