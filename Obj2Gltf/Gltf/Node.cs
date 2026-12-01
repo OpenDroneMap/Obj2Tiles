@@ -27,5 +27,10 @@ namespace SilentWave.Obj2Gltf.Gltf
         /// </summary>
         [JsonProperty("mesh")]
         public int? Mesh { get; set; }
+        /// <summary>
+        /// The node's translation along the x, y and z axes. Omitted when null.
+        /// </summary>
+        [JsonProperty("translation")]
+        public double[] Translation { get; set; }
     }
 }

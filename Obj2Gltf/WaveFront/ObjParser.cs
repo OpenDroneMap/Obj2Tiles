@@ -47,6 +47,17 @@ namespace SilentWave.Obj2Gltf.WaveFront
             return new FaceVertex(int.Parse(v1Str[0]));
         }
 
+        // A float keeps about 7 digits, so a position far from the zero point (a projected coordinate) must
+        // be moved by the origin while it is still a double: the difference is small and fits a float.
+        // Without an origin the text is read as a float, so a model near the zero point does not change.
+        private static float ParsePosition(string text, double origin)
+        {
+            if (origin == 0)
+                return float.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture.NumberFormat);
+
+            return (float)(double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture.NumberFormat) - origin);
+        }
+
         private static string[] SplitLine(string line)
         {
             return line.Split(new char[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
@@ -60,7 +71,9 @@ namespace SilentWave.Obj2Gltf.WaveFront
         /// get parsed obj model
         /// </summary>
         /// <returns></returns>
-        public ObjModel Parse(string objFilePath, bool removeDegenerateFaces = false, Encoding encoding = null)
+        /// <param name="origin">Subtracted from each vertex position, read as a double, before it becomes a float.
+        /// Where it is zero on an axis the position is read as a float, as without it.</param>
+        public ObjModel Parse(string objFilePath, bool removeDegenerateFaces = false, Encoding encoding = null, PositionOrigin origin = default)
         {
             if (string.IsNullOrEmpty(objFilePath)) throw new ArgumentNullException(nameof(objFilePath));
 
@@ -93,9 +106,9 @@ namespace SilentWave.Obj2Gltf.WaveFront
                         var vStr = line.Substring(2).Trim();
                         var strs = SplitLine(vStr);
                         var v = new SVec3(
-                            float.Parse(strs[0], NumberStyles.Float, CultureInfo.InvariantCulture.NumberFormat),
-                            float.Parse(strs[1], NumberStyles.Float, CultureInfo.InvariantCulture.NumberFormat),
-                            float.Parse(strs[2], NumberStyles.Float, CultureInfo.InvariantCulture.NumberFormat));
+                            ParsePosition(strs[0], origin.X),
+                            ParsePosition(strs[1], origin.Y),
+                            ParsePosition(strs[2], origin.Z));
                         model.Vertices.Add(v);
 
                         if (strs.Length >= 6)

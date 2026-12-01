@@ -44,7 +44,7 @@ namespace SilentWave.Obj2Gltf
 
             options ??= new GltfConverterOptions();
 
-            var objModel = _objParser.Parse(objPath, options.RemoveDegenerateFaces, options.ObjEncoding);
+            var objModel = _objParser.Parse(objPath, options.RemoveDegenerateFaces, options.ObjEncoding, options.PositionOrigin);
             var objFolder = Path.GetDirectoryName(objPath);
 
 
@@ -90,7 +90,7 @@ namespace SilentWave.Obj2Gltf
                     var mesh = meshes[i];
                     if (!mesh.Faces.Any()) continue;
                     var meshIndex = AddMesh(gltfModel, objModel, bufferState, mesh, options.UnlitMaterials);
-                    AddNode(gltfModel, mesh.Id, meshIndex, null);
+                    AddNode(gltfModel, mesh.Id, meshIndex, null, options.PositionOrigin);
                 }
             }
 
@@ -665,9 +665,15 @@ namespace SilentWave.Obj2Gltf
             return materialIndex;
         }
 
-        private int AddNode(GltfModel gltfModel, string name, int? meshIndex, int? parentIndex = null)
+        private int AddNode(GltfModel gltfModel, string name, int? meshIndex, int? parentIndex = null, PositionOrigin origin = default)
         {
             var node = new Node { Name = name, Mesh = meshIndex };
+
+            // The positions were read relative to the origin; a renderer can apply the node transform in
+            // doubles, which gives the position back without the 32-bit step.
+            if (meshIndex != null && !origin.IsZero)
+                node.Translation = new[] { origin.X, origin.Y, origin.Z };
+
             var nodeIndex = gltfModel.Nodes.Count;
             gltfModel.Nodes.Add(node);
 

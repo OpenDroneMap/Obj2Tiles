@@ -21,6 +21,18 @@ public static partial class StagesFacade
 
         Console.WriteLine(" ?> Working on objs conversion");
 
+        // A model with projected coordinates is converted relative to an origin that the tiles carry as the
+        // translation of their glTF node. Both the tiles and the root tile must use the same one.
+        var positionOrigin = ComputePositionOrigin(ComputeGlobalBounds(boundsMapper));
+
+        if (!positionOrigin.IsZero)
+        {
+            gltfOptions = (gltfOptions ?? new GltfConverterOptions()).WithPositionOrigin(positionOrigin);
+
+            Console.WriteLine(FormattableString.Invariant(
+                $" ?> Tile positions are relative to the origin {positionOrigin.X:0} {positionOrigin.Y:0} {positionOrigin.Z:0}, the translation of each glTF node"));
+        }
+
         var tileExtension = useGlb ? ".glb" : ".b3dm";
 
         // The mesh of the root tile, when there is one.
@@ -309,6 +321,36 @@ public static partial class StagesFacade
         }
 
         return new Box3(minX, minY, minZ, maxX, maxY, maxZ);
+    }
+
+    // Below this distance from the zero point a position still has a step of 1 mm or less as a 32-bit float
+    // (a float keeps 24 bits, so 10000 m steps by 1 mm); beyond it a projected coordinate (a UTM northing
+    // is millions of metres) steps by centimetres to half a metre and the tile would show it.
+    private const double MinOriginDistance = 10000;
+
+    // The origin of the tile positions: per axis, the centre of the model rounded down, but only when the
+    // model is far from the zero point (at least MinOriginDistance) and its centre is also at least as far
+    // as its size. The second condition makes sure that, but for the rounding, the shift does not increase the
+    // absolute value of a position, so a model near the zero point (or one with a stray face far away) keeps its
+    // coordinates and its tiles. The result is whole numbers, which the node translation stores exactly.
+    // An empty bounds map gives inverted bounds, whose size is not finite: the origin is then zero.
+    internal static PositionOrigin ComputePositionOrigin(Box3 bounds)
+    {
+        var center = bounds.Center;
+
+        return new PositionOrigin(
+            AxisOrigin(center.X, bounds.Width),
+            AxisOrigin(center.Y, bounds.Height),
+            AxisOrigin(center.Z, bounds.Depth));
+
+        static double AxisOrigin(double center, double size)
+        {
+            if (!double.IsFinite(center) || !double.IsFinite(size)) return 0;
+
+            var distance = Math.Abs(center);
+
+            return distance >= MinOriginDistance && distance >= size ? Math.Floor(center) : 0;
+        }
     }
 
     private static bool IsToplevelMode(ErrorEstimationMode mode) => mode is
