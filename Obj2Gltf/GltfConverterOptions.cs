@@ -67,5 +67,24 @@ namespace SilentWave.Obj2Gltf
         /// system library path.
         /// </summary>
         public string KtxToolPath { get; set; } = null;
+
+        /// <summary>
+        /// Point subtracted from every vertex position before it is stored as a 32-bit float, and written
+        /// as the translation of each node that has a mesh, so a model with large coordinates (a projected
+        /// coordinate system) keeps its precision. The default is zero: positions are read as they are and
+        /// the nodes have no translation. Use <see cref="WithPositionOrigin"/> to set it on a copy.
+        /// </summary>
+        public PositionOrigin PositionOrigin { get; set; }
+
+        /// <summary>
+        /// A copy of these options with the given position origin. Every other option is kept, and the
+        /// instance that is copied is not changed, because it can be shared by conversions that run in parallel.
+        /// </summary>
+        public GltfConverterOptions WithPositionOrigin(PositionOrigin origin)
+        {
+            var copy = (GltfConverterOptions)MemberwiseClone();
+            copy.PositionOrigin = origin;
+            return copy;
+        }
     }
 }

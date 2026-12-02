@@ -88,7 +88,7 @@ public class CliQualityGateTests
         ValidateWithOfficialValidator(caseId, outBase, target);
     }
 
-    private static void ValidateWithOfficialValidator(string caseId, string outBase, string tilesetTarget)
+    internal static void ValidateWithOfficialValidator(string caseId, string outBase, string tilesetTarget)
     {
         var unavailable = CliHarness.ValidatorUnavailableReason;
         if (unavailable != null)

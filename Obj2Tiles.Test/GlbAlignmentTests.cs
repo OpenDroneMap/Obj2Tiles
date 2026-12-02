@@ -59,15 +59,7 @@ public class GlbAlignmentTests
         return Path.ChangeExtension(gltfPath, ".glb");
     }
 
-    private static JObject ExtractGltfJson(string glbPath)
-    {
-        var glb = File.ReadAllBytes(glbPath);
-        // GLB layout: header magic(4) version(4) length(4), then JSON chunk header length(4) type(4)
-        // followed by the JSON chunk payload.
-        var jsonLength = (int)BitConverter.ToUInt32(glb, 12);
-        var json = Encoding.UTF8.GetString(glb, 20, jsonLength);
-        return JObject.Parse(json);
-    }
+    private static JObject ExtractGltfJson(string glbPath) => GltfContent.ReadJson(File.ReadAllBytes(glbPath));
 
     private static void AssertAllAccessorsAligned(JObject gltf)
     {

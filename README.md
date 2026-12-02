@@ -244,6 +244,8 @@ The tiling stage places the model on the globe using an **ECEF** (Earth-Centered
 - OBJ files typically use Y-up. Bounding volumes in `tileset.json` perform a Y↔Z swap internally (3D Tiles uses Z-up). If the model appears flipped, try `--y-up-to-z-up` for an additional 90° X-axis rotation.
 - `--local` takes precedence over `--lat`/`--lon` (a warning is printed if both are specified).
 
+**Models with large coordinates (projected coordinate systems):** a tile stores its positions as 32-bit floats, which keep about 7 digits, so a coordinate such as `8179735.03` would have steps of half a metre. For each axis, Obj2Tiles takes the centre of the model rounded down as the origin when the centre is at least 10000 units from zero and at least as far as the size of the model on that axis; otherwise the origin of that axis is 0. If one axis has an origin that is not zero, the log has one line with the three numbers, the positions in the tiles are relative to the origin, and every glTF node that has a mesh has a `translation` with it (in the axes of the input model). A viewer that applies the node transforms in doubles (checked: CesiumJS and 3d-tiles-renderer on three.js) shows the model without steps. The root transform and the bounding volumes in `tileset.json` are the same as before, and a model near the zero point gets the same tiles as before, with no `translation`. A tool that bakes the node transforms into 32-bit positions gets the steps back.
+
 **Output format:** the tileset is written either as a loose folder tree or as a single `.3tz` archive - see [Output format](#output-format).
 
 ## KTX2 GPU Texture Compression
