@@ -37,6 +37,17 @@ public static class ObjStatement
     public static string Argument(string line) => Split(line).Argument;
 
     /// <summary>
+    /// The file name <paramref name="argument"/> gives: some exporters (Metashape among them) write the name of a
+    /// material library or of a texture in double quotes, which are not part of it. The format says nothing of
+    /// quotes; Blender and obj2gltf take them off too. Quotes that are not one pair around the whole argument
+    /// ("a.mtl" "b.mtl") are left as they are.
+    /// </summary>
+    public static string FileName(string argument) =>
+        argument.Length > 2 && argument.IndexOf('"', 1) == argument.Length - 1 && argument[0] == '"'
+            ? argument[1..^1]
+            : argument;
+
+    /// <summary>
     /// The triangles of a face of <paramref name="corners"/> corners, as indices into its corners: a fan from the
     /// first corner, (0, 1, 2), (0, 2, 3) and so on, so a quad is two triangles and a hexagon four. Every reader of
     /// a face takes its triangles from here, so a face keeps all of them at every level of detail. The decimation

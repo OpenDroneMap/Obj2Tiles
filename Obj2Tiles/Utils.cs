@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using Obj2Tiles.Library;
 using Obj2Tiles.Library.Geometry;
 using Obj2Tiles.Stages.Model;
 using Obj2Tiles.Tiles;
@@ -32,7 +33,7 @@ public static class Utils
     // Strips leading MTL option arguments (e.g. "-bm 1.0 -s 1 1") and returns
     // the texture path with separators normalized for the current platform.
     private static string ExtractTexturePath(string lineRemainder) =>
-        ExtractRawTexturePath(lineRemainder).Replace('\\', Path.DirectorySeparatorChar)
+        ObjStatement.FileName(ExtractRawTexturePath(lineRemainder)).Replace('\\', Path.DirectorySeparatorChar)
             .Replace('/', Path.DirectorySeparatorChar);
 
     // The texture path after the MTL option arguments, as the line writes it.
@@ -186,7 +187,7 @@ public static class Utils
             if (!trimmedLine.StartsWith("mtllib")) continue;
             if (trimmedLine.Length <= 6 || (trimmedLine[6] != ' ' && trimmedLine[6] != '\t')) continue;
 
-            var mtlRelPath = trimmedLine[7..].Trim()
+            var mtlRelPath = ObjStatement.FileName(trimmedLine[7..].Trim())
                 .Replace('\\', Path.DirectorySeparatorChar)
                 .Replace('/', Path.DirectorySeparatorChar);
 
@@ -225,7 +226,7 @@ public static class Utils
             if (!trimmedLine.StartsWith("mtllib")) continue;
             if (trimmedLine.Length <= 6 || (trimmedLine[6] != ' ' && trimmedLine[6] != '\t')) continue;
 
-            var mtlRelPath = trimmedLine[7..].Trim()
+            var mtlRelPath = ObjStatement.FileName(trimmedLine[7..].Trim())
                 .Replace('\\', Path.DirectorySeparatorChar)
                 .Replace('/', Path.DirectorySeparatorChar);
 

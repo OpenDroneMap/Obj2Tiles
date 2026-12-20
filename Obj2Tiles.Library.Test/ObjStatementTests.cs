@@ -32,6 +32,16 @@ public class ObjStatementTests
         ObjStatement.Tokens(line).ShouldBe(tokens);
     }
 
+    [TestCase("my model.mtl", "my model.mtl")]
+    [TestCase("\"my model.mtl\"", "my model.mtl")]
+    [TestCase("\"a.mtl\" \"b.mtl\"", "\"a.mtl\" \"b.mtl\"")]
+    [TestCase("model.mtl\"", "model.mtl\"")]
+    [TestCase("\"", "\"")]
+    public void FileName_IsWithoutThePairOfQuotesAroundIt(string argument, string fileName)
+    {
+        ObjStatement.FileName(argument).ShouldBe(fileName);
+    }
+
     // The corners of each triangle, three by three.
     [TestCase(3, new[] { 0, 1, 2 })]
     [TestCase(4, new[] { 0, 1, 2, 0, 2, 3 })]

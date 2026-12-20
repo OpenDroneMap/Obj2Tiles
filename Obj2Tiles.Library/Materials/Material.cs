@@ -45,7 +45,7 @@ public class Material : ICloneable
                 i = Math.Min(i + cnt, tokens.Length);
             }
         }
-        var raw = string.Join(' ', tokens[i..]);
+        var raw = ObjStatement.FileName(string.Join(' ', tokens[i..]));
         return raw.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
     }
 
