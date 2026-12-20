@@ -134,13 +134,9 @@ public class MeshT : IMesh
                     {
                         // All on the left
 
-                        AddVertexWithColor(leftVertices, leftColors, vA, face.IndexA);
-                        AddVertexWithColor(leftVertices, leftColors, vB, face.IndexB);
-                        AddVertexWithColor(leftVertices, leftColors, vC, face.IndexC);
-
-                        var indexALeft = leftVertices[vA];
-                        var indexBLeft = leftVertices[vB];
-                        var indexCLeft = leftVertices[vC];
+                        var indexALeft = AddVertexWithColor(leftVertices, leftColors, vA, face.IndexA);
+                        var indexBLeft = AddVertexWithColor(leftVertices, leftColors, vB, face.IndexB);
+                        var indexCLeft = AddVertexWithColor(leftVertices, leftColors, vC, face.IndexC);
 
                         var indexATextureLeft = leftTextureVertices!.AddIndex(vtA);
                         var indexBTextureLeft = leftTextureVertices!.AddIndex(vtB);
@@ -232,13 +228,9 @@ public class MeshT : IMesh
                     {
                         // All on the right
 
-                        AddVertexWithColor(rightVertices, rightColors, vA, face.IndexA);
-                        AddVertexWithColor(rightVertices, rightColors, vB, face.IndexB);
-                        AddVertexWithColor(rightVertices, rightColors, vC, face.IndexC);
-
-                        var indexARight = rightVertices[vA];
-                        var indexBRight = rightVertices[vB];
-                        var indexCRight = rightVertices[vC];
+                        var indexARight = AddVertexWithColor(rightVertices, rightColors, vA, face.IndexA);
+                        var indexBRight = AddVertexWithColor(rightVertices, rightColors, vB, face.IndexB);
+                        var indexCRight = AddVertexWithColor(rightVertices, rightColors, vC, face.IndexC);
 
                         var indexATextureRight = rightTextureVertices!.AddIndex(vtA);
                         var indexBTextureRight = rightTextureVertices!.AddIndex(vtB);
@@ -252,12 +244,12 @@ public class MeshT : IMesh
             }
         }
 
-        var orderedLeftVertices = leftVertices.OrderBy(x => x.Value).Select(x => x.Key);
-        var orderedRightVertices = rightVertices.OrderBy(x => x.Value).Select(x => x.Key);
+        var orderedLeftVertices = leftVertices.InIndexOrder();
+        var orderedRightVertices = rightVertices.InIndexOrder();
         var rightMaterials = _materials.Select(mat => (Material)mat.Clone());
 
-        var orderedLeftTextureVertices = leftTextureVertices.OrderBy(x => x.Value).Select(x => x.Key);
-        var orderedRightTextureVertices = rightTextureVertices.OrderBy(x => x.Value).Select(x => x.Key);
+        var orderedLeftTextureVertices = leftTextureVertices.InIndexOrder();
+        var orderedRightTextureVertices = rightTextureVertices.InIndexOrder();
         var leftMaterials = _materials.Select(mat => (Material)mat.Clone());
 
         left = new MeshT(orderedLeftVertices, orderedLeftTextureVertices, leftFaces, leftMaterials, leftColors)
@@ -274,20 +266,22 @@ public class MeshT : IMesh
 
     /// <summary>
     /// Adds a vertex to the dictionary and appends its color to the parallel list if the vertex is new.
+    /// Returns the index of the vertex.
     /// </summary>
-    private void AddVertexWithColor(IDictionary<Vertex3, int> vertices, List<RGB>? colors,
+    private int AddVertexWithColor(Dictionary<Vertex3, int> vertices, List<RGB>? colors,
         Vertex3 vertex, int sourceIndex)
     {
         var prevCount = vertices.Count;
-        vertices.AddIndex(vertex);
+        var index = vertices.AddIndex(vertex);
         if (colors != null && vertices.Count > prevCount)
             colors.Add(_vertexColors![sourceIndex]);
+        return index;
     }
 
     /// <summary>
     /// Adds an interpolated intersection vertex and its interpolated color.
     /// </summary>
-    private static void AddIntersectionVertexWithColor(IDictionary<Vertex3, int> vertices, List<RGB>? colors,
+    private static void AddIntersectionVertexWithColor(Dictionary<Vertex3, int> vertices, List<RGB>? colors,
         Vertex3 vertex, RGB? color)
     {
         var prevCount = vertices.Count;
@@ -298,10 +292,10 @@ public class MeshT : IMesh
 
     private void IntersectLeft2DWithTexture(IVertexUtils utils, double q, int indexVL,
         int indexVR1, int indexVR2,
-        IDictionary<Vertex3, int> leftVertices, IDictionary<Vertex3, int> rightVertices,
+        Dictionary<Vertex3, int> leftVertices, Dictionary<Vertex3, int> rightVertices,
         List<RGB>? leftColors, List<RGB>? rightColors,
         int indexTextureVL, int indexTextureVR1, int indexTextureVR2,
-        IDictionary<Vertex2, int> leftTextureVertices, IDictionary<Vertex2, int> rightTextureVertices,
+        Dictionary<Vertex2, int> leftTextureVertices, Dictionary<Vertex2, int> rightTextureVertices,
         int materialIndex, ICollection<FaceT> leftFaces, ICollection<FaceT> rightFaces)
     {
         var vL = _vertices[indexVL];
@@ -401,10 +395,10 @@ public class MeshT : IMesh
 
     private void IntersectRight2DWithTexture(IVertexUtils utils, double q, int indexVR,
         int indexVL1, int indexVL2,
-        IDictionary<Vertex3, int> leftVertices, IDictionary<Vertex3, int> rightVertices,
+        Dictionary<Vertex3, int> leftVertices, Dictionary<Vertex3, int> rightVertices,
         List<RGB>? leftColors, List<RGB>? rightColors,
         int indexTextureVR, int indexTextureVL1, int indexTextureVL2,
-        IDictionary<Vertex2, int> leftTextureVertices, IDictionary<Vertex2, int> rightTextureVertices,
+        Dictionary<Vertex2, int> leftTextureVertices, Dictionary<Vertex2, int> rightTextureVertices,
         int materialIndex, ICollection<FaceT> leftFaces, ICollection<FaceT> rightFaces)
     {
         var vR = _vertices[indexVR];
@@ -540,7 +534,7 @@ public class MeshT : IMesh
             BinPackTextures(targetFolder, m, clusters, newTextureVertices, tasks);
         }
 
-        _textureVertices = newTextureVertices.OrderBy(item => item.Value).Select(item => item.Key).ToList();
+        _textureVertices = [.. newTextureVertices.InIndexOrder()];
 
         var allSaves = Task.WhenAll(tasks);
         var saveSw = Stopwatch.StartNew();
@@ -555,7 +549,7 @@ public class MeshT : IMesh
         }
     }
 
-    private void KeepTextureVertices(IEnumerable<int> facesIndexes, IDictionary<Vertex2, int> newTextureVertices)
+    private void KeepTextureVertices(IEnumerable<int> facesIndexes, Dictionary<Vertex2, int> newTextureVertices)
     {
         foreach (var faceIndex in facesIndexes)
         {
@@ -1044,7 +1038,7 @@ public class MeshT : IMesh
             }
         }
 
-        _textureVertices = newTextureVertices.OrderBy(item => item.Value).Select(item => item.Key).ToList();
+        _textureVertices = [.. newTextureVertices.InIndexOrder()];
 
         // Save as image
         var anyPngSource = usedMaterials.Any(m => m.Texture != null &&
@@ -1278,7 +1272,7 @@ public class MeshT : IMesh
     }
 
     private void BinPackTextures(string targetFolder, int materialIndex, IReadOnlyList<List<int>> clusters,
-        IDictionary<Vertex2, int> newTextureVertices, ICollection<Task> tasks)
+        Dictionary<Vertex2, int> newTextureVertices, ICollection<Task> tasks)
     {
         var packSw = Stopwatch.StartNew();
         long nextProgressMs = 5000;

@@ -216,11 +216,21 @@ public class MeshUtils
     private static int SplitWithOverlap(IMesh mesh, IVertexUtils utils, double q, double overlap,
         out IMesh left, out IMesh right)
     {
-        if (overlap <= 0)
-            return mesh.Split(utils, q, out left, out right);
+        int count;
 
-        var count = mesh.Split(utils, q + overlap, out left, out _);
-        count += mesh.Split(utils, q - overlap, out _, out right);
+        if (overlap <= 0)
+        {
+            count = mesh.Split(utils, q, out left, out right);
+        }
+        else
+        {
+            count = mesh.Split(utils, q + overlap, out left, out _);
+            count += mesh.Split(utils, q - overlap, out _, out right);
+        }
+
+        // A split drops tables of the size of the whole mesh.
+        HeapGarbage.CollectAfterGrowth();
+
         return count;
     }
 
