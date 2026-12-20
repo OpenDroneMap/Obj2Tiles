@@ -114,7 +114,7 @@ public class MeshUtils
                 }
                 case "mtllib" when segs.Length >= 2:
                 {
-                    var mtlFileName = reader.Argument;
+                    var mtlFileName = ObjStatement.FileName(reader.Argument);
                     var mtlFilePath = Path.Combine(Path.GetDirectoryName(fileName) ?? string.Empty, mtlFileName);
                     if (!File.Exists(mtlFilePath))
                         throw reader.Refuse($"the material library \"{mtlFileName}\" is not in the model's folder");

@@ -185,21 +185,24 @@ public class CliExitCodeTests
 
     // A texture the MTL names outside the model's folder ("../textures/skin.png") is in the tileset, and --strict
     // does not refuse the model for it: the copy of the MTL the tiling reads names the texture where it was copied.
-    [Test]
-    public void TextureOutsideTheModelFolder_isTiled_alsoUnderStrict()
+    // Metashape writes the names of both files in quotes, which are not part of the names.
+    [TestCase("outside", "model.mtl", "../textures/skin.png")]
+    [TestCase("outside-quoted", "\"my model.mtl\"", "\"../textures/my skin.png\"")]
+    [TestCase("beside-quoted", "\"my model.mtl\"", "\"my skin.png\"")]
+    public void NamedMaterialLibraryAndTexture_areTiled_alsoUnderStrict(string name, string mtllib, string mapKd)
     {
-        var folder = CliHarness.FreshOutputFolder("texture-outside-model-folder");
+        var folder = CliHarness.FreshOutputFolder("named-files-" + name);
         var modelFolder = Path.Combine(folder, "model");
-        var textures = Path.Combine(folder, "textures");
+        var texture = Path.Combine(modelFolder, mapKd.Trim('"'));
         Directory.CreateDirectory(modelFolder);
-        Directory.CreateDirectory(textures);
+        Directory.CreateDirectory(Path.GetDirectoryName(texture)!);
         File.WriteAllText(Path.Combine(modelFolder, "model.obj"),
-            "mtllib model.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0.1\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n" +
+            $"mtllib {mtllib}\nv 0 0 0\nv 1 0 0\nv 1 1 0.1\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n" +
             "usemtl skin\nf 1/1 2/2 3/3\nf 1/1 3/3 4/4\n");
-        File.WriteAllText(Path.Combine(modelFolder, "model.mtl"),
-            "newmtl skin\nKd 1 1 1\nmap_Kd -s 1 1 1 ../textures/skin.png\n");
+        File.WriteAllText(Path.Combine(modelFolder, mtllib.Trim('"')),
+            $"newmtl skin\nKd 1 1 1\nmap_Kd -s 1 1 1 {mapKd}\n");
         using (var image = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(16, 16))
-            SixLabors.ImageSharp.ImageExtensions.SaveAsPng(image, Path.Combine(textures, "skin.png"));
+            SixLabors.ImageSharp.ImageExtensions.SaveAsPng(image, texture);
 
         foreach (var strict in new[] { false, true })
         {
