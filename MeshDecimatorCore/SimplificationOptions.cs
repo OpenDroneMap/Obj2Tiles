@@ -58,6 +58,13 @@ namespace MeshDecimatorCore
         public bool PreserveSurfaceCurvature;
 
         /// <summary>
+        /// If enabled, the vertex that replaces an edge lies no farther from the middle of the edge than the edge is long. Where
+        /// the surface is almost flat the point of least error is badly defined, and can be far away: a spike.
+        /// Default value: false
+        /// </summary>
+        public bool KeepVerticesNearEdges;
+
+        /// <summary>
         /// If enabled, border vertices at the same position are linked together
         /// as seam or foldover edges instead of being treated as borders.
         /// This prevents holes while still allowing decimation of shared edges.

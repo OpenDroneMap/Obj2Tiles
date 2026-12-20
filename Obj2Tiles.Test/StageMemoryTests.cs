@@ -66,10 +66,12 @@ public class StageMemoryTests
         return path;
     }
 
-    private (float Quality, string DestFile)[] Lods(string folder) =>
+    private StagesFacade.LodTarget[] Lods(string folder) =>
     [
         .. new[] { 0.75f, 0.5f, 0.25f }.Select((quality, i) =>
-            (quality, Path.Combine(Directory.CreateDirectory(Path.Combine(_folder, folder)).FullName, $"lod_{i}.obj")))
+            new StagesFacade.LodTarget(quality,
+                Path.Combine(Directory.CreateDirectory(Path.Combine(_folder, folder)).FullName, $"lod_{i}.obj"),
+                DecimationMode.Standard))
     ];
 
     // Calls onLine with each line that is written to it.
@@ -137,8 +139,8 @@ public class StageMemoryTests
         var serial = Lods("serial");
         var parallel = Lods("parallel");
 
-        await StagesFacade.DecimateLods(source, "surface.obj", serial, DecimationMode.Standard, 1, () => { });
-        await StagesFacade.DecimateLods(source, "surface.obj", parallel, DecimationMode.Standard, 3, () => { });
+        await StagesFacade.DecimateLods(source, "surface.obj", serial, 1, () => { });
+        await StagesFacade.DecimateLods(source, "surface.obj", parallel, 3, () => { });
 
         for (var i = 0; i < serial.Length; i++)
             File.ReadAllBytes(serial[i].DestFile).ShouldBe(File.ReadAllBytes(parallel[i].DestFile));
@@ -151,7 +153,7 @@ public class StageMemoryTests
         var events = new StringBuilder();
 
         await WithLog(line => events.Append(line.StartsWith(" -> Decimating") ? "[" : line.StartsWith(" ?> Output") ? "]" : ""),
-            () => StagesFacade.DecimateLods(Surface(60), "surface.obj", Lods("lods"), DecimationMode.Standard, 1,
+            () => StagesFacade.DecimateLods(Surface(60), "surface.obj", Lods("lods"), 1,
                 () => events.Append('!')));
 
         events.ToString().ShouldBe("[]![]![]!");
@@ -167,17 +169,17 @@ public class StageMemoryTests
 
         // The run ends with the message of the exception: the one of an AggregateException says nothing.
         await Should.ThrowAsync<UnauthorizedAccessException>(() =>
-            StagesFacade.DecimateLods(Surface(20), "surface.obj", lods, DecimationMode.Standard, lodsInParallel, () => { }));
+            StagesFacade.DecimateLods(Surface(20), "surface.obj", lods, lodsInParallel, () => { }));
     }
 
     // An inlined method has no frame of its own, and the model would stay reachable from the frame of the test.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static (WeakReference Source, Task Decimation) DecimationOfADroppedModel(
-        (float Quality, string DestFile)[] lods, int lodsInParallel)
+        StagesFacade.LodTarget[] lods, int lodsInParallel)
     {
         var source = Surface(60);
         return (new WeakReference(source),
-            StagesFacade.DecimateLods(source, "surface.obj", lods, DecimationMode.Standard, lodsInParallel, () => { }));
+            StagesFacade.DecimateLods(source, "surface.obj", lods, lodsInParallel, () => { }));
     }
 
     [TestCase(1)]
@@ -197,11 +199,11 @@ public class StageMemoryTests
     public async Task DecimateLods_OneAtATimeWithTwoLodsThatFail_ThrowsTheExceptionOfTheFirstLod()
     {
         var lods = Lods("lods");
-        lods[0].DestFile = Path.Combine(_folder, "missing", "lod_0.obj");
+        lods[0] = lods[0] with { DestFile = Path.Combine(_folder, "missing", "lod_0.obj") };
         Directory.CreateDirectory(lods[2].DestFile);
 
         await Should.ThrowAsync<DirectoryNotFoundException>(() =>
-            StagesFacade.DecimateLods(Surface(20), "surface.obj", lods, DecimationMode.Standard, 1, () => { }));
+            StagesFacade.DecimateLods(Surface(20), "surface.obj", lods, 1, () => { }));
     }
 
     private Task<DecimateResult> Decimate(string input, long availableMemory, ProgressReporter? progress = null) =>
@@ -274,7 +276,7 @@ public class StageMemoryTests
         {
             if (line.StartsWith(" ?> Output"))
                 atTheWrite = GC.GetTotalMemory(true) - before;
-        }, () => StagesFacade.DecimateLods(source, "surface.obj", [Lods("lods")[1]], DecimationMode.Standard, 1, () => { }));
+        }, () => StagesFacade.DecimateLods(source, "surface.obj", [Lods("lods")[1]], 1, () => { }));
 
         // The decimated mesh of 90 thousand triangles is 2.2 MiB, the work arrays more than 30 MiB.
         atTheWrite.ShouldBeLessThan(15 * MiB);

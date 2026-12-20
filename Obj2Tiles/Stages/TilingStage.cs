@@ -179,9 +179,10 @@ public static partial class StagesFacade
             {
                 foreach (var fineKey in boundsMapper[lod].Keys)
                 {
-                    // Each LOD differs from the next by exactly one split level, so the parent is the single coarser tile whose name is a strict prefix
-                    var parent = boundsMapper[lod + 1].Keys
-                        .FirstOrDefault(coarseKey => fineKey.StartsWith(coarseKey + "-"));
+                    // Each LOD differs from the next by exactly one split level, so the parent is the coarser tile whose name is a
+                    // strict prefix. A small dense cell can have no face left in the next LOD: its tiles go under the tile that
+                    // has the cell in it, as under the root they would be loaded with the first tiles.
+                    var parent = boundsMapper.Skip(lod + 1).Select(coarser => AncestorIn(coarser, fineKey)).FirstOrDefault(key => key != null);
                     if (parent != null)
                         lodParentMap[fineKey] = parent;
                 }
@@ -273,8 +274,18 @@ public static partial class StagesFacade
 
         EnsureFinite(tileset);
 
+        // Without spaces: a viewer loads it before the first tile, and with thousands of tiles they would be most of it
         File.WriteAllText(Path.Combine(destPath, "tileset.json"),
-            JsonConvert.SerializeObject(tileset, Formatting.Indented));
+            JsonConvert.SerializeObject(tileset, Formatting.None));
+    }
+
+    // The tile of a LOD that a tile with this name lies in: "Mesh-XL-YR" for "Mesh-XL-YR-XR-YL"
+    private static string? AncestorIn(Dictionary<string, TileBounds> lod, string name)
+    {
+        for (var end = name.LastIndexOf('-'); end > 0; end = name.LastIndexOf('-', end - 1))
+            if (lod.ContainsKey(name[..end]))
+                return name[..end];
+        return null;
     }
 
     // Newtonsoft writes a number that is not finite as the string "Infinity" or "NaN", which no 3D Tiles reader

@@ -13,19 +13,26 @@ public static partial class StagesFacade
         bool zsplit, bool keepOriginalTextures = false, SplitPointStrategy splitPointStrategy = SplitPointStrategy.VertexBaricenter,
         bool isOctree = false, float lodTextureScale = 1.0f, double overlap = 0.0, bool ignoreNormalMaps = false,
         int maxTextureSize = 0, int textureQuality = 75, TextureFormat textureFormat = TextureFormat.Jpeg, int fineTextureQuality = 0,
-        bool singleMaterialPerPart = false, ProgressReporter? progress = null)
+        bool singleMaterialPerPart = false, ProgressReporter? progress = null, PartLods? part = null,
+        int tileTextureSize = 0)
     {
+        // The model is a part of itself: all levels, with nothing cut yet
+        var (meshName, _, levelsCut, firstLod, lods, cuts) = part ?? new PartLods(MeshT.DefaultName, sourceFiles, 0, 0, sourceFiles.Length);
+
         var results = new Dictionary<string, TileBounds>[sourceFiles.Length];
 
         // One part per LOD; each LOD's tile count is known once its mesh has been split.
         var counter = progress?.BeginParts("splitting", sourceFiles.Length);
 
         // In octree mode, LOD-0 (finest) gets the most divisions; the split plan must cover that maximum depth.
-        int maxDivisions = isOctree ? divisions + sourceFiles.Length - 1 : divisions;
+        // The levels that cut the model into parts are done.
+        int Divisions(int lod) => (isOctree ? divisions + lods - lod - 1 : divisions) - levelsCut;
+        int maxDivisions = Divisions(firstLod);
 
         // Pre-compute split plan from LOD-0 vertices (lightweight — no mesh splitting, just vertex partitioning)
-        var (replaySplitPoint, globalBounds) = CreateSplitPlan(sourceFiles[0], maxDivisions, zsplit, splitPointStrategy,
-            ignoreNormalMaps);
+        var (replaySplitPoint, globalBounds) = cuts == null
+            ? CreateSplitPlan(sourceFiles[0], maxDivisions, zsplit, splitPointStrategy, ignoreNormalMaps, meshName)
+            : (Replay(cuts, splitPointStrategy), null);
 
         // The mesh of the plan, of which only the plan is left. The heap need not have grown since the last collection:
         // the mesh may have been live in it.
@@ -37,24 +44,27 @@ public static partial class StagesFacade
         for (var index = 0; index < sourceFiles.Length; index++)
         {
             var file = sourceFiles[index];
-            var dest = Path.Combine(destFolder, "LOD-" + index);
+            var lod = firstLod + index;
+            var dest = Path.Combine(destFolder, "LOD-" + lod);
 
             var textureStrategy = keepOriginalTextures ? TexturesStrategy.KeepOriginal :
-                index == 0 ? TexturesStrategy.Repack : TexturesStrategy.RepackCompressed;
+                lod == 0 ? TexturesStrategy.Repack : TexturesStrategy.RepackCompressed;
 
-            int lodDivisions = isOctree ? divisions + sourceFiles.Length - index - 1 : divisions;
-            float textureDownscale = index == 0 ? 1.0f : (float)Math.Pow(lodTextureScale, index);
+            // With a size for the texture of a tile, the coarser levels are scaled to it and not by their number
+            var atlasSize = lod == 0 ? 0 : tileTextureSize;
+            float textureDownscale = lod == 0 || atlasSize > 0 ? 1.0f : (float)Math.Pow(lodTextureScale, lod);
 
             // LOD-0 is the finest, most-visible representation, so it gets its own quality knob;
             // 0 (the default) falls back to the general --texture-quality for every LOD.
-            int effectiveTextureQuality = index == 0 && fineTextureQuality > 0 ? fineTextureQuality : textureQuality;
+            int effectiveTextureQuality = lod == 0 && fineTextureQuality > 0 ? fineTextureQuality : textureQuality;
 
-            var part = index;
-            tasks.Add(Split(file, dest, lodDivisions, zsplit, textureStrategy, splitPointStrategy,
+            var counted = index;
+            tasks.Add(Split(file, dest, Divisions(lod), zsplit, textureStrategy, splitPointStrategy,
                 replaySplitPoint, globalBounds, textureDownscale, maxTextureSize, effectiveTextureQuality, textureFormat,
                 overlap, ignoreNormalMaps, singleMaterialPerPart, downscaleAfterCap: true,
-                onTilesCounted: counter == null ? null : total => counter.SetTotal(part, total),
-                onTileWritten: counter == null ? null : () => counter.Advance(part)));
+                onTilesCounted: counter == null ? null : total => counter.SetTotal(counted, total),
+                onTileWritten: counter == null ? null : () => counter.Advance(counted),
+                meshName: meshName, isTile: part != null, tileTextureSize: atlasSize));
         }
 
         await Task.WhenAll(tasks);
@@ -70,7 +80,8 @@ public static partial class StagesFacade
     // frame of its own.
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static (Func<IMesh, Vertex3> ReplaySplitPoint, Box3? GlobalBounds) CreateSplitPlan(string sourcePath,
-        int maxDivisions, bool zsplit, SplitPointStrategy splitPointStrategy, bool ignoreNormalMaps)
+        int maxDivisions, bool zsplit, SplitPointStrategy splitPointStrategy, bool ignoreNormalMaps,
+        string meshName = MeshT.DefaultName)
     {
         Console.WriteLine(" -> Pre-computing split plan from LOD-0 vertices");
         var sw = Stopwatch.StartNew();
@@ -103,28 +114,19 @@ public static partial class StagesFacade
             if (splitPointStrategy == SplitPointStrategy.VertexMedian)
             {
                 if (zsplit)
-                    PreComputeSplitPlanXYZBalanced(vertices0, "Mesh", maxDivisions, computeCenter, splitPlan);
+                    PreComputeSplitPlanXYZBalanced(vertices0, meshName, maxDivisions, computeCenter, splitPlan);
                 else
-                    PreComputeSplitPlanXYBalanced(vertices0, "Mesh", maxDivisions, computeCenter, splitPlan);
+                    PreComputeSplitPlanXYBalanced(vertices0, meshName, maxDivisions, computeCenter, splitPlan);
             }
             else
             {
                 if (zsplit)
-                    PreComputeSplitPlanXYZ(vertices0, "Mesh", maxDivisions, computeCenter, splitPlan);
+                    PreComputeSplitPlanXYZ(vertices0, meshName, maxDivisions, computeCenter, splitPlan);
                 else
-                    PreComputeSplitPlanXY(vertices0, "Mesh", maxDivisions, computeCenter, splitPlan);
+                    PreComputeSplitPlanXY(vertices0, meshName, maxDivisions, computeCenter, splitPlan);
             }
 
-            Func<IMesh, Vertex3> baseSplitPoint = splitPointStrategy switch
-            {
-                SplitPointStrategy.AbsoluteCenter => m => m.Bounds.Center,
-                SplitPointStrategy.VertexBaricenter => m => m.GetVertexBaricenter(),
-                SplitPointStrategy.VertexMedian => m => m.GetVertexMedian(),
-                _ => throw new ArgumentOutOfRangeException(nameof(splitPointStrategy))
-            };
-
-            replaySplitPoint = m =>
-                splitPlan.TryGetValue(m.Name, out var pt) ? pt : baseSplitPoint(m);
+            replaySplitPoint = Replay(splitPlan, splitPointStrategy);
         }
 
         sw.Stop();
@@ -132,6 +134,19 @@ public static partial class StagesFacade
 
         return (replaySplitPoint, globalBounds);
     }
+
+    /// <summary>
+    /// The cut of a mesh: that of its name in the plan. A cell without a vertex of the model has none; a large face can still
+    /// reach into it, and is cut at the centre of its piece.
+    /// </summary>
+    internal static Func<IMesh, Vertex3> Replay(IReadOnlyDictionary<string, Vertex3> plan, SplitPointStrategy strategy) =>
+        mesh => plan.TryGetValue(mesh.Name, out var point) ? point : strategy switch
+        {
+            SplitPointStrategy.AbsoluteCenter => mesh.Bounds.Center,
+            SplitPointStrategy.VertexBaricenter => mesh.GetVertexBaricenter(),
+            SplitPointStrategy.VertexMedian => mesh.GetVertexMedian(),
+            _ => throw new ArgumentOutOfRangeException(nameof(strategy))
+        };
 
     public static async Task<Dictionary<string, TileBounds>> Split(string sourcePath, string destPath, int divisions,
         bool zSplit = false,
@@ -170,20 +185,23 @@ public static partial class StagesFacade
         bool singleMaterialPerPart = false,
         bool downscaleAfterCap = false,
         Action<int>? onTilesCounted = null,
-        Action? onTileWritten = null)
+        Action? onTileWritten = null,
+        string meshName = MeshT.DefaultName,
+        bool isTile = false,
+        int tileTextureSize = 0)
     {
         var tilesBounds = new Dictionary<string, TileBounds>();
 
         Directory.CreateDirectory(destPath);
 
         var ms = await LoadTiles(sourcePath, divisions, zSplit, splitPointStrategy, getSplitPoint, bounds, overlap,
-            ignoreNormalMaps);
+            ignoreNormalMaps, meshName);
 
         // The mesh and the halves that the tiles were cut from, most of the heap. Not again while the tiles are written:
         // a collection stops the threads of all of them.
         HeapGarbage.CollectDropped();
 
-        if (divisions == 0)
+        if (divisions == 0 && !isTile)
         {
             Console.WriteLine(" -> Skipping split stage, just compressing textures and cleaning up the mesh");
 
@@ -235,6 +253,7 @@ public static partial class StagesFacade
                 t.TextureQuality = textureQuality;
                 t.TextureFormat = textureFormat;
                 t.SingleMaterialPerPart = singleMaterialPerPart;
+                SetAtlasSize(t, tileTextureSize);
             }
 
             var tilePath = Path.Combine(destPath, $"{m.Name}.obj");
@@ -255,16 +274,33 @@ public static partial class StagesFacade
         return tilesBounds;
     }
 
+    // A tile has an atlas for each of its materials, which together have the pixels of one texture of the size.
+    private static void SetAtlasSize(MeshT mesh, int tileTextureSize)
+    {
+        if (tileTextureSize == 0)
+            return;
+
+        if (mesh.SingleMaterialPerPart)
+            mesh.MaxTextureSize = mesh.MaxTextureSize > 0 ? Math.Min(mesh.MaxTextureSize, tileTextureSize) : tileTextureSize;
+        else
+            mesh.MaxAtlasSize = TextureSizeFor(mesh.Faces.Select(face => face.MaterialIndex).Distinct().Count(), tileTextureSize);
+    }
+
+    /// <summary>The edge, a power of two, of each of some textures that together have about the pixels of one of the given size.</summary>
+    internal static int TextureSizeFor(int textures, int size) =>
+        Math.Max(64, (int)Math.Pow(2, Math.Round(Math.Log2(size / Math.Sqrt(Math.Max(1, textures))))));
+
     // The tiles of the model, or its whole mesh without a split. The mesh that is split and the meshes of the levels
     // above the tiles are reachable only from here, so they are not kept while the tiles are written.
     private static async Task<IMesh[]> LoadTiles(string sourcePath, int divisions, bool zSplit,
         SplitPointStrategy splitPointStrategy, Func<IMesh, Vertex3> getSplitPoint, Box3? bounds, double overlap,
-        bool ignoreNormalMaps)
+        bool ignoreNormalMaps, string meshName)
     {
         Console.WriteLine($" -> Loading OBJ file \"{sourcePath}\"");
 
         var sw = Stopwatch.StartNew();
         var mesh = MeshUtils.LoadMesh(sourcePath, out _, ignoreNormalMaps);
+        mesh.Name = meshName;
 
         Console.WriteLine(
             $" ?> Loaded {mesh.VertexCount} vertices, {mesh.FacesCount} faces in {sw.ElapsedMilliseconds}ms");

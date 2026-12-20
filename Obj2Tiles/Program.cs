@@ -185,8 +185,23 @@ namespace Obj2Tiles
                 Console.WriteLine($" => Decimation stage with {opts.LODs} LODs");
                 sw.Start();
 
-                var decimateRes = await StagesFacade.Decimate(opts.Input, destFolderDecimation, opts.LODs, opts.DecimationMode,
-                    opts.IgnoreNormalMaps, progress);
+                // A large model is cut into parts on disk, and the stages work on one part at a time. Not when a stage's
+                // own output is asked for: its files are those of the whole model.
+                var cut = opts.StopAt == Stage.Tiling &&
+                          StagesFacade.CanSplitInParts(opts.SplitPointStrategy, opts.Overlap, opts.Divisions)
+                    ? StagesFacade.CutIntoParts(opts.Input, destFolderDecimation,
+                        new StagesFacade.LodPlan(opts.LODs, opts.Divisions, opts.EffectiveOctree, opts.LodRatio), opts.EffectiveZSplit,
+                        opts.SplitPointStrategy, opts.IgnoreNormalMaps)
+                    : null;
+
+                var parts = cut == null
+                    ? null
+                    : await StagesFacade.DecimateParts(cut, destFolderDecimation, opts.DecimationMode, progress);
+
+                var decimateRes = parts == null
+                    ? await StagesFacade.Decimate(opts.Input, destFolderDecimation, opts.LODs, opts.DecimationMode,
+                        opts.IgnoreNormalMaps, progress, opts.LodRatio)
+                    : null;
 
                 Console.WriteLine(" ?> Decimation stage done in {0}", sw.Elapsed);
 
@@ -212,10 +227,20 @@ namespace Obj2Tiles
                 Console.WriteLine(
                     $" ?> Keep original textures: {opts.KeepOriginalTextures}, Single material per part: {opts.SingleMaterialPerPart}, Split strategy: {opts.SplitPointStrategy}");
 
-                var boundsMapper = await StagesFacade.Split(decimateRes.DestFiles, destFolderSplit, opts.Divisions,
-                    opts.EffectiveZSplit, opts.KeepOriginalTextures, opts.SplitPointStrategy, opts.EffectiveOctree, (float)opts.LodTextureScale,
-                    opts.Overlap, opts.IgnoreNormalMaps, opts.MaxTextureSize, opts.TextureQuality, opts.TextureFormat, opts.FineTextureQuality,
-                    opts.SingleMaterialPerPart, progress);
+                // The tiles of the levels of a ratio have about the same triangles each, and get about the same texture too
+                var tileTextureSize = opts.LodRatio == null ? 0 : StagesFacade.TileTextureSize;
+
+                Task<Dictionary<string, TileBounds>[]> SplitLods(string[] files, ProgressReporter? reporter,
+                    PartLods? part = null) =>
+                    StagesFacade.Split(files, destFolderSplit, opts.Divisions,
+                        opts.EffectiveZSplit, opts.KeepOriginalTextures, opts.SplitPointStrategy, opts.EffectiveOctree, (float)opts.LodTextureScale,
+                        opts.Overlap, opts.IgnoreNormalMaps, opts.MaxTextureSize, opts.TextureQuality, opts.TextureFormat, opts.FineTextureQuality,
+                        opts.SingleMaterialPerPart, reporter, part, tileTextureSize);
+
+                var boundsMapper = parts == null
+                    ? await SplitLods(decimateRes!.DestFiles, progress)
+                    : await StagesFacade.SplitParts(parts, opts.LODs,
+                        part => SplitLods(part.Files, null, part), progress);
 
                 Console.WriteLine(" ?> Splitting stage done in {0}", sw.Elapsed);
 
@@ -249,16 +274,19 @@ namespace Obj2Tiles
                 // which keeps it as a single mesh but compresses its textures, so the bootstrap root tile
                 // stays small instead of embedding the full-resolution source textures.
                 string? rootSourceObj = null;
-                if (!opts.NoRootContent && decimateRes.DestFiles.Length > 0)
+                if (!opts.NoRootContent)
                 {
-                    rootSourceObj = decimateRes.DestFiles[^1];
+                    rootSourceObj = parts?.RootFile ?? decimateRes!.DestFiles[^1];
                     progress?.Report("root", 0, 1);
                     try
                     {
+                        rootSourceObj = StagesFacade.LimitRoot(rootSourceObj, destFolderDecimation);
+                        HeapGarbage.CollectAfterGrowth();
+
                         var rootTempDir = createTempFolder($"{pipelineId}-obj2tiles-root");
                         // The root is a bootstrap tile shown from far away, so downscale its textures at
                         // least as aggressively as the coarsest LOD and honour the absolute size cap.
-                        var rootDownscale = (float)Math.Pow(opts.LodTextureScale, Math.Max(0, opts.LODs - 1));
+                        var rootDownscale = tileTextureSize > 0 ? 1 : (float)Math.Pow(opts.LodTextureScale, Math.Max(0, opts.LODs - 1));
                         // The root spans the whole model as a single (un-split) mesh, so without an
                         // absolute cap a texture-heavy source (e.g. an ODM model with dozens of
                         // 8192x8192 textures) yields a root tile that decodes to hundreds of MB of GPU
@@ -268,7 +296,10 @@ namespace Obj2Tiles
                         // irrelevant, so cap it hard here regardless of --max-texture-size (honouring a
                         // smaller user cap when one is set). 256px keeps the root - the first tile the
                         // viewer downloads - small (a few MB) without any visible loss at overview zoom.
-                        const int rootTextureSizeCap = 256;
+                        // With a size for the texture of a tile, the textures of the root have it together.
+                        var rootTextureSizeCap = tileTextureSize > 0
+                            ? StagesFacade.TextureSizeFor(StagesFacade.MaterialsOf(rootSourceObj), tileTextureSize)
+                            : 256;
 
                         // When SingleMaterialPerPart is used, we do however know that there can only be
                         // a single texture for the root tiles. In this case we don't need to enforce a
@@ -337,7 +368,9 @@ namespace Obj2Tiles
                 }
 
                 StagesFacade.Tile(destFolderSplit, tilesetOutput, opts.LODs, baseError, boundsMapper, gpsCoords, opts.LocalMode, opts.EffectiveOctree,
-                    opts.ErrorEstimationMode, opts.ErrorFactor, opts.EffectiveUseGlb, opts.LodTextureScale, rootSourceObj, gltfOptions,
+                    opts.ErrorEstimationMode, opts.ErrorFactor, opts.EffectiveUseGlb,
+                    // The error grows with the triangles from level to level; textures of the size of the tile add nothing to it
+                    tileTextureSize > 0 ? 1 : opts.LodTextureScale, rootSourceObj, gltfOptions,
                     progress);
 
                 Console.WriteLine(" ?> Tiling stage done in {0}", sw.Elapsed);
@@ -475,6 +508,11 @@ namespace Obj2Tiles
             if (opts.LODs < 1)
             {
                 return Fail("LODs must be at least 1");
+            }
+
+            if (opts.LodRatio is { } ratio && !(ratio > 0 && ratio < 1))
+            {
+                return Fail("--lod-ratio must be above 0 and below 1");
             }
 
             if (opts.Divisions < 0)

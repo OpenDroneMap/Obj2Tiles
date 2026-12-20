@@ -287,19 +287,31 @@ namespace MeshDecimatorCore.Algorithms
             bool border = (vert0.border & vert1.border);
             double error = 0.0;
             double det = q.Determinant1();
-            if (det != 0.0 && !border)
+            result = default;
+            bool hasOptimum = det != 0.0 && !border;
+            if (hasOptimum)
             {
                 // q_delta is invertible
                 result = new Vector3d(
                     -1.0 / det * q.Determinant2(),  // vx = A41/det(q_delta)
                     1.0 / det * q.Determinant3(),   // vy = A42/det(q_delta)
                     -1.0 / det * q.Determinant4()); // vz = A43/det(q_delta)
+                if (Options.KeepVerticesNearEdges)
+                {
+                    Vector3d middle = (vert0.p + vert1.p) * 0.5;
+                    // A comparison with a number that is not finite is false: there is no optimum then either
+                    hasOptimum = (result - middle).MagnitudeSqr <= (vert1.p - vert0.p).MagnitudeSqr;
+                }
+            }
+
+            if (hasOptimum)
+            {
                 error = VertexError(ref q, result.x, result.y, result.z);
                 resultIndex = 2;
             }
             else
             {
-                // det = 0 -> try to find best result
+                // No optimum, or none near the edge -> try to find best result
                 Vector3d p1 = vert0.p;
                 Vector3d p2 = vert1.p;
                 Vector3d p3 = (p1 + p2) * 0.5f;
@@ -1078,20 +1090,11 @@ namespace MeshDecimatorCore.Algorithms
                 int v0 = triangles[i].v0;
                 int v1 = triangles[i].v1;
                 int v2 = triangles[i].v2;
-                int start0 = vertices[v0].tstart;
-                int count0 = vertices[v0].tcount;
-                int start1 = vertices[v1].tstart;
-                int count1 = vertices[v1].tcount;
-                int start2 = vertices[v2].tstart;
-                int count2 = vertices[v2].tcount;
-
-                refs[start0 + count0].Set(i, 0);
-                refs[start1 + count1].Set(i, 1);
-                refs[start2 + count2].Set(i, 2);
-
-                ++vertices[v0].tcount;
-                ++vertices[v1].tcount;
-                ++vertices[v2].tcount;
+                // One after the other: a triangle without an area can have a vertex twice, which then has a reference for each corner.
+                // With one place for both, the other place would be a reference to the first triangle of the mesh.
+                refs[vertices[v0].tstart + vertices[v0].tcount++].Set(i, 0);
+                refs[vertices[v1].tstart + vertices[v1].tcount++].Set(i, 1);
+                refs[vertices[v2].tstart + vertices[v2].tcount++].Set(i, 2);
             }
         }
         #endregion

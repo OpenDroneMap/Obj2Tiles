@@ -50,6 +50,7 @@ Obj2Tiles [options] <input.obj> <output>
 |-----------|---------|-------------|---------|
 | `-s, --stage` | `Tiling` | Stage to stop at: `Decimation`, `Splitting`, or `Tiling` | `--stage Splitting` |
 | `-l, --lods` | `3` | Number of levels of detail to generate | `--lods 5` |
+| `--lod-ratio` | evenly spaced | The share of the triangles of a LOD that the next coarser one keeps, above 0 and below 1. See [Decimation](#1-decimation) | `--lod-ratio 0.25` |
 | `-p, --preset` | `None` | Bundle of option defaults. `Legacy` = `--no-zsplit --no-octree --lod-texture-scale 1.0`. `Standard` = `--octree --local --zsplit --lod-texture-scale 0.5 --decimation-mode Quality --glb --texture-quality 80 --fine-texture-quality 90 --max-texture-size 8192`. Options given explicitly always win over the preset; with `Standard`, passing `--lat`/`--lon` keeps the tileset georeferenced instead of forcing `--local` | `--preset standard` |
 | `-m, --decimation-mode` | `Standard` | `Aggressive` (maximum reduction, UV seams may collapse), `Standard` (preserves UV seams/foldovers on textured meshes), or `Quality` (treats seams as borders: best texture fidelity, slower, less reduction) | `--decimation-mode Quality` |
 
@@ -151,6 +152,10 @@ quality[i] = 1 - ((i + 1) / lods)
 
 For example, with 5 LODs the quality levels are: LOD-0 is the original (100%), followed by 80%, 60%, 40%, 20%.
 If you specify 1 LOD, decimation is skipped entirely.
+
+With `--lod-ratio` each LOD keeps that share of the triangles of the one before it instead: `--lods 4 --lod-ratio 0.25` gives 100%, 25%, 6.25% and 1.6%. With `--octree` a LOD has 4 times fewer tiles than the one before it (8 times with `--zsplit`), so a ratio of `0.25` (`0.125`) gives tiles of about the same size at every LOD, where evenly spaced LODs give coarse tiles many times heavier than the fine ones. Use it with few divisions and more LODs, such as `--divisions 1 --lods 6`: the viewer then goes from the root to 4 tiles, then 16, and downloads little until it comes close. Below 10% the texture seams may collapse when the LOD would keep too many triangles with them.
+
+The root tile has about 100,000 triangles at most: a coarsest LOD of more than 150,000 is decimated again for it, and clustered when the decimation cannot reduce it that far (a model of many loose pieces, for example).
 
 ### 2. Splitting
 
@@ -493,6 +498,7 @@ The OBJ parser handles the following format features:
 - Keep intermediate files with `--keep-intermediate` for debugging.
 - Use `--use-system-temp` to store intermediate files in the system temp folder.
 - The LODs of a model are decimated in parallel while their working memory fits in 3 GiB, or in half of the memory that the process may use if that is less (in a container with a memory limit, .NET uses 75 % of the limit). With `--lods 4`, 3 GiB are enough for about 4.8 million triangles that share their vertices, and for about 1.8 million triangles that share none (a model with one normal for each face, for example). A larger model has fewer LODs decimated at the same time, down to one. The files are the same either way.
+- A model of more than 5 million triangles is cut into parts on disk, along the first levels of the split plan, and each part of about 4 million triangles or fewer is decimated and split by itself. The memory is then that of a part, not of the model. The tiles have the names they have for a smaller model, and the borders of the parts stay where they are in every LOD, so there is no gap between two parts. The model is tiled whole when its output would not be the same or cannot be cut: with `--stage Decimation` or `Splitting`, `--split-strategy GlobalBounding`, `--overlap`, `--divisions 0`, or when some of its faces have a material and others have none. The intermediate files take about three times the size of the OBJ.
 - Decoded source textures are kept among the intermediate files, in files mapped into memory, rather than in memory: an 8192x8192 texture takes 256 MB decoded, and the splitting stage reads every texture of the model. The operating system keeps in memory the parts being read and drops the rest when memory runs short, so a model with dozens of large textures fits in a few GB of memory. The files take that much disk space while the splitting stage runs and are deleted after it (on Linux and macOS they are deleted as soon as they are mapped, so a killed run leaves none behind). A texture that does not fit on the disk is kept in memory instead. Keep the intermediate files on a disk: on a file system held in memory, such as a `tmpfs` `/tmp` with `--use-system-temp`, they take memory again. `--textures-in-memory` keeps all of them in memory, which is faster on a slow disk when memory is plentiful. [`tools/synthetic-model`](tools/synthetic-model/README.md) measures time and memory.
 
 ## Gallery

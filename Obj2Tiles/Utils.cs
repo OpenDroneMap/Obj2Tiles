@@ -181,7 +181,7 @@ public static class Utils
         var objFolder = Path.GetDirectoryName(Path.GetFullPath(objPath)) ?? string.Empty;
         var dependencies = new List<string>();
 
-        foreach (var line in File.ReadAllLines(objPath))
+        foreach (var line in File.ReadLines(objPath))
         {
             var trimmedLine = line.Trim();
             if (!trimmedLine.StartsWith("mtllib")) continue;
@@ -220,7 +220,8 @@ public static class Utils
         var objFolder = Path.GetDirectoryName(Path.GetFullPath(input)) ?? string.Empty;
         var outputFull = Path.GetFullPath(output).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
-        foreach (var line in File.ReadAllLines(input))
+        // A line at a time: the model can be larger than the memory
+        foreach (var line in File.ReadLines(input))
         {
             var trimmedLine = line.Trim();
             if (!trimmedLine.StartsWith("mtllib")) continue;
