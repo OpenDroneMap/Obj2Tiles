@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Linq;
 using Newtonsoft.Json;
+using Obj2Tiles.Library;
 using Obj2Tiles.Library.Geometry;
 using Obj2Tiles.Stages.Model;
 using Obj2Tiles.Tiles;
@@ -63,6 +64,9 @@ public static partial class StagesFacade
                 else
                     Utils.ConvertB3dm(rootSource, rootTile, gltfOptions);
                 rootContentUri = rootFileName;
+
+                // The converted mesh of the whole model.
+                HeapGarbage.CollectAfterGrowth();
 
                 var rootMesh = MeshUtils.LoadMesh(rootSource, out _, false);
                 rootBounds = new TileBounds(rootMesh.Bounds, rootMesh.AverageEdgeLength,

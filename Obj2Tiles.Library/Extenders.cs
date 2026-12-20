@@ -1,4 +1,6 @@
-﻿namespace Obj2Tiles.Library;
+﻿using System.Runtime.InteropServices;
+
+namespace Obj2Tiles.Library;
 
 public static class Extenders
 {
@@ -8,17 +10,27 @@ public static class Extenders
         return collection.Count - 1;
     }
     
-    public static int AddIndex<T>(this IDictionary<T, int> dictionary, T item)
-    {   
+    public static int AddIndex<T>(this Dictionary<T, int> dictionary, T item) where T : notnull
+    {
+        // One lookup, whether the item is new or not: the splitting calls this for each corner of each face.
+        ref var index = ref CollectionsMarshal.GetValueRefOrAddDefault(dictionary, item, out var exists);
 
-        // If the item is already in the dictionary, return the index
-        if (dictionary.TryGetValue(item, out var index))
-            return index;
+        if (!exists)
+            index = dictionary.Count - 1;
 
-        // If the item is not in the dictionary, add it and return the index
-        dictionary.Add(item, dictionary.Count);
-        return dictionary.Count - 1;
+        return index;
+    }
 
+    /// <summary>
+    /// The keys of a dictionary that <see cref="AddIndex{T}(Dictionary{T, int}, T)"/> filled, each at its index.
+    /// </summary>
+    public static T[] InIndexOrder<T>(this IDictionary<T, int> dictionary)
+    {
+        var keys = new T[dictionary.Count];
+        foreach (var (key, index) in dictionary)
+            keys[index] = key;
+
+        return keys;
     }
 
     /// <summary>

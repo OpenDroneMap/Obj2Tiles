@@ -71,13 +71,9 @@ public class Mesh : IMesh
                     {
                         // All on the left
 
-                        AddVertexWithColor(leftVertices, leftColors, vA, face.IndexA);
-                        AddVertexWithColor(leftVertices, leftColors, vB, face.IndexB);
-                        AddVertexWithColor(leftVertices, leftColors, vC, face.IndexC);
-
-                        var indexALeft = leftVertices[vA];
-                        var indexBLeft = leftVertices[vB];
-                        var indexCLeft = leftVertices[vC];
+                        var indexALeft = AddVertexWithColor(leftVertices, leftColors, vA, face.IndexA);
+                        var indexBLeft = AddVertexWithColor(leftVertices, leftColors, vB, face.IndexB);
+                        var indexCLeft = AddVertexWithColor(leftVertices, leftColors, vC, face.IndexC);
 
                         leftFaces.Add(new Face(indexALeft, indexBLeft, indexCLeft));
                     }
@@ -133,21 +129,17 @@ public class Mesh : IMesh
                     {
                         // All on the right
 
-                        AddVertexWithColor(rightVertices, rightColors, vA, face.IndexA);
-                        AddVertexWithColor(rightVertices, rightColors, vB, face.IndexB);
-                        AddVertexWithColor(rightVertices, rightColors, vC, face.IndexC);
-
-                        var indexARight = rightVertices[vA];
-                        var indexBRight = rightVertices[vB];
-                        var indexCRight = rightVertices[vC];
+                        var indexARight = AddVertexWithColor(rightVertices, rightColors, vA, face.IndexA);
+                        var indexBRight = AddVertexWithColor(rightVertices, rightColors, vB, face.IndexB);
+                        var indexCRight = AddVertexWithColor(rightVertices, rightColors, vC, face.IndexC);
                         rightFaces.Add(new Face(indexARight, indexBRight, indexCRight));
                     }
                 }
             }
         }
 
-        var orderedLeftVertices = leftVertices.OrderBy(x => x.Value).Select(x => x.Key);
-        var orderedRightVertices = rightVertices.OrderBy(x => x.Value).Select(x => x.Key);
+        var orderedLeftVertices = leftVertices.InIndexOrder();
+        var orderedRightVertices = rightVertices.InIndexOrder();
 
         IEnumerable<RGB>? orderedLeftColors = null;
         IEnumerable<RGB>? orderedRightColors = null;
@@ -173,20 +165,22 @@ public class Mesh : IMesh
 
     /// <summary>
     /// Adds a vertex to the dictionary and appends its color to the parallel list if the vertex is new.
+    /// Returns the index of the vertex.
     /// </summary>
-    private void AddVertexWithColor(IDictionary<Vertex3, int> vertices, List<RGB>? colors,
+    private int AddVertexWithColor(Dictionary<Vertex3, int> vertices, List<RGB>? colors,
         Vertex3 vertex, int sourceIndex)
     {
         var prevCount = vertices.Count;
-        vertices.AddIndex(vertex);
+        var index = vertices.AddIndex(vertex);
         if (colors != null && vertices.Count > prevCount)
             colors.Add(_vertexColors![sourceIndex]);
+        return index;
     }
 
     /// <summary>
     /// Adds an interpolated intersection vertex and its interpolated color.
     /// </summary>
-    private static void AddIntersectionVertexWithColor(IDictionary<Vertex3, int> vertices, List<RGB>? colors,
+    private static void AddIntersectionVertexWithColor(Dictionary<Vertex3, int> vertices, List<RGB>? colors,
         Vertex3 vertex, RGB? color)
     {
         var prevCount = vertices.Count;
@@ -196,8 +190,8 @@ public class Mesh : IMesh
     }
 
     private void IntersectLeft2D(IVertexUtils utils, double q, int indexVL, int indexVR1, int indexVR2,
-        IDictionary<Vertex3, int> leftVertices,
-        IDictionary<Vertex3, int> rightVertices,
+        Dictionary<Vertex3, int> leftVertices,
+        Dictionary<Vertex3, int> rightVertices,
         List<RGB>? leftColors, List<RGB>? rightColors,
         ICollection<Face> leftFaces,
         ICollection<Face> rightFaces)
@@ -267,7 +261,7 @@ public class Mesh : IMesh
     }
 
     private void IntersectRight2D(IVertexUtils utils, double q, int indexVR, int indexVL1, int indexVL2,
-        IDictionary<Vertex3, int> leftVertices, IDictionary<Vertex3, int> rightVertices,
+        Dictionary<Vertex3, int> leftVertices, Dictionary<Vertex3, int> rightVertices,
         List<RGB>? leftColors, List<RGB>? rightColors,
         ICollection<Face> leftFaces, ICollection<Face> rightFaces)
     {

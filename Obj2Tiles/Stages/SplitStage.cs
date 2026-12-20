@@ -1,6 +1,8 @@
 ﻿using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using Obj2Tiles.Library;
 using Obj2Tiles.Library.Geometry;
 
 namespace Obj2Tiles.Stages;
@@ -22,10 +24,59 @@ public static partial class StagesFacade
         int maxDivisions = isOctree ? divisions + sourceFiles.Length - 1 : divisions;
 
         // Pre-compute split plan from LOD-0 vertices (lightweight — no mesh splitting, just vertex partitioning)
+        var (replaySplitPoint, globalBounds) = CreateSplitPlan(sourceFiles[0], maxDivisions, zsplit, splitPointStrategy,
+            ignoreNormalMaps);
+
+        // The mesh of the plan, of which only the plan is left. The heap need not have grown since the last collection:
+        // the mesh may have been live in it.
+        HeapGarbage.CollectDropped();
+
+        // Split the LODs using the pre-computed split plan.
+        // In octree mode, the finest LOD (index=0) gets the most divisions; each coarser LOD gets one fewer.
+        var tasks = new List<Task<Dictionary<string, TileBounds>>>();
+        for (var index = 0; index < sourceFiles.Length; index++)
+        {
+            var file = sourceFiles[index];
+            var dest = Path.Combine(destFolder, "LOD-" + index);
+
+            var textureStrategy = keepOriginalTextures ? TexturesStrategy.KeepOriginal :
+                index == 0 ? TexturesStrategy.Repack : TexturesStrategy.RepackCompressed;
+
+            int lodDivisions = isOctree ? divisions + sourceFiles.Length - index - 1 : divisions;
+            float textureDownscale = index == 0 ? 1.0f : (float)Math.Pow(lodTextureScale, index);
+
+            // LOD-0 is the finest, most-visible representation, so it gets its own quality knob;
+            // 0 (the default) falls back to the general --texture-quality for every LOD.
+            int effectiveTextureQuality = index == 0 && fineTextureQuality > 0 ? fineTextureQuality : textureQuality;
+
+            var part = index;
+            tasks.Add(Split(file, dest, lodDivisions, zsplit, textureStrategy, splitPointStrategy,
+                replaySplitPoint, globalBounds, textureDownscale, maxTextureSize, effectiveTextureQuality, textureFormat,
+                overlap, ignoreNormalMaps, singleMaterialPerPart, downscaleAfterCap: true,
+                onTilesCounted: counter == null ? null : total => counter.SetTotal(part, total),
+                onTileWritten: counter == null ? null : () => counter.Advance(part)));
+        }
+
+        await Task.WhenAll(tasks);
+
+        for (var i = 0; i < tasks.Count; i++)
+            results[i] = tasks[i].Result;
+
+        return results;
+    }
+
+    // The split plan is made from the mesh of LOD-0, which nothing needs afterwards: it is reachable only from the frame
+    // of this method, as a local variable of the caller would keep it until all LODs are split. An inlined method has no
+    // frame of its own.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static (Func<IMesh, Vertex3> ReplaySplitPoint, Box3? GlobalBounds) CreateSplitPlan(string sourcePath,
+        int maxDivisions, bool zsplit, SplitPointStrategy splitPointStrategy, bool ignoreNormalMaps)
+    {
         Console.WriteLine(" -> Pre-computing split plan from LOD-0 vertices");
         var sw = Stopwatch.StartNew();
 
-        var mesh0 = MeshUtils.LoadMesh(sourceFiles[0], out _, ignoreNormalMaps);
+        var mesh0 = MeshUtils.LoadMesh(sourcePath, out _, ignoreNormalMaps);
+        HeapGarbage.CollectAfterGrowth();
         var vertices0 = mesh0.Vertices.ToArray();
 
         var splitPlan = new Dictionary<string, Vertex3>();
@@ -79,38 +130,7 @@ public static partial class StagesFacade
         sw.Stop();
         Console.WriteLine($" ?> Split plan computed: {splitPlan.Count} split points in {sw.ElapsedMilliseconds}ms");
 
-        // Split all LODs in parallel using the pre-computed split plan.
-        // In octree mode, the finest LOD (index=0) gets the most divisions; each coarser LOD gets one fewer.
-        var tasks = new List<Task<Dictionary<string, TileBounds>>>();
-        for (var index = 0; index < sourceFiles.Length; index++)
-        {
-            var file = sourceFiles[index];
-            var dest = Path.Combine(destFolder, "LOD-" + index);
-
-            var textureStrategy = keepOriginalTextures ? TexturesStrategy.KeepOriginal :
-                index == 0 ? TexturesStrategy.Repack : TexturesStrategy.RepackCompressed;
-
-            int lodDivisions = isOctree ? divisions + sourceFiles.Length - index - 1 : divisions;
-            float textureDownscale = index == 0 ? 1.0f : (float)Math.Pow(lodTextureScale, index);
-
-            // LOD-0 is the finest, most-visible representation, so it gets its own quality knob;
-            // 0 (the default) falls back to the general --texture-quality for every LOD.
-            int effectiveTextureQuality = index == 0 && fineTextureQuality > 0 ? fineTextureQuality : textureQuality;
-
-            var part = index;
-            tasks.Add(Split(file, dest, lodDivisions, zsplit, textureStrategy, splitPointStrategy,
-                replaySplitPoint, globalBounds, textureDownscale, maxTextureSize, effectiveTextureQuality, textureFormat,
-                overlap, ignoreNormalMaps, singleMaterialPerPart, downscaleAfterCap: true,
-                onTilesCounted: counter == null ? null : total => counter.SetTotal(part, total),
-                onTileWritten: counter == null ? null : () => counter.Advance(part)));
-        }
-
-        await Task.WhenAll(tasks);
-
-        for (var i = 0; i < tasks.Count; i++)
-            results[i] = tasks[i].Result;
-
-        return results;
+        return (replaySplitPoint, globalBounds);
     }
 
     public static async Task<Dictionary<string, TileBounds>> Split(string sourcePath, string destPath, int divisions,
@@ -152,22 +172,22 @@ public static partial class StagesFacade
         Action<int>? onTilesCounted = null,
         Action? onTileWritten = null)
     {
-        var sw = new Stopwatch();
         var tilesBounds = new Dictionary<string, TileBounds>();
 
         Directory.CreateDirectory(destPath);
 
-        Console.WriteLine($" -> Loading OBJ file \"{sourcePath}\"");
+        var ms = await LoadTiles(sourcePath, divisions, zSplit, splitPointStrategy, getSplitPoint, bounds, overlap,
+            ignoreNormalMaps);
 
-        sw.Start();
-        var mesh = MeshUtils.LoadMesh(sourcePath, out var deps, ignoreNormalMaps);
-
-        Console.WriteLine(
-            $" ?> Loaded {mesh.VertexCount} vertices, {mesh.FacesCount} faces in {sw.ElapsedMilliseconds}ms");
+        // The mesh and the halves that the tiles were cut from, most of the heap. Not again while the tiles are written:
+        // a collection stops the threads of all of them.
+        HeapGarbage.CollectDropped();
 
         if (divisions == 0)
         {
             Console.WriteLine(" -> Skipping split stage, just compressing textures and cleaning up the mesh");
+
+            var mesh = ms.Single();
 
             if (mesh is MeshT t)
             {
@@ -190,6 +210,67 @@ public static partial class StagesFacade
             };
 
         }
+
+        Console.WriteLine(" -> Writing tiles");
+        Console.WriteLine($" ?> Destination: {destPath}");
+        Console.WriteLine($" ?> Texture strategy: {textureStrategy}, Texture downscale: {textureDownscale:F3}, Texture quality: {textureQuality}, Overlap: {overlap}");
+
+        var sw = Stopwatch.StartNew();
+
+        onTilesCounted?.Invoke(ms.Length);
+        var boundsMap = new ConcurrentDictionary<string, TileBounds>();
+        var progress = 0;
+        var lodName = Path.GetFileName(destPath);
+
+        Parallel.ForEach(ms, m =>
+        {
+            var n = Interlocked.Increment(ref progress);
+            m.DebugName = $"{lodName}-Mesh-{n}/{ms.Length}";
+
+            if (m is MeshT t)
+            {
+                t.TexturesStrategy = textureStrategy;
+                t.TextureDownscale = textureDownscale;
+                t.MaxTextureSize = maxTextureSize;
+                t.TextureQuality = textureQuality;
+                t.TextureFormat = textureFormat;
+                t.SingleMaterialPerPart = singleMaterialPerPart;
+            }
+
+            var tilePath = Path.Combine(destPath, $"{m.Name}.obj");
+            var tileStart = sw.ElapsedMilliseconds;
+            Console.WriteLine($" -> [{m.DebugName}] Writing Tile '{m.Name}' ({m.VertexCount}v, {m.FacesCount}f)");
+            m.WriteObj(tilePath);
+            Console.WriteLine($" ?> [{m.DebugName}] Done in {sw.ElapsedMilliseconds - tileStart}ms");
+
+            boundsMap[m.Name] = new TileBounds(m.Bounds, m.AverageEdgeLength, m.MaximumEdgeLength, m.FacesCount);
+            onTileWritten?.Invoke();
+        });
+
+        foreach (var kv in boundsMap)
+            tilesBounds.Add(kv.Key, kv.Value);
+
+        Console.WriteLine($" ?> {ms.Length} tiles written in {sw.ElapsedMilliseconds}ms");
+
+        return tilesBounds;
+    }
+
+    // The tiles of the model, or its whole mesh without a split. The mesh that is split and the meshes of the levels
+    // above the tiles are reachable only from here, so they are not kept while the tiles are written.
+    private static async Task<IMesh[]> LoadTiles(string sourcePath, int divisions, bool zSplit,
+        SplitPointStrategy splitPointStrategy, Func<IMesh, Vertex3> getSplitPoint, Box3? bounds, double overlap,
+        bool ignoreNormalMaps)
+    {
+        Console.WriteLine($" -> Loading OBJ file \"{sourcePath}\"");
+
+        var sw = Stopwatch.StartNew();
+        var mesh = MeshUtils.LoadMesh(sourcePath, out _, ignoreNormalMaps);
+
+        Console.WriteLine(
+            $" ?> Loaded {mesh.VertexCount} vertices, {mesh.FacesCount} faces in {sw.ElapsedMilliseconds}ms");
+
+        if (divisions == 0)
+            return [mesh];
 
         Console.WriteLine(
             $" -> Splitting with a depth of {divisions}{(zSplit ? " with z-split" : "")}");
@@ -225,49 +306,7 @@ public static partial class StagesFacade
         Console.WriteLine(
             $" ?> Done {count} edge splits in {sw.ElapsedMilliseconds}ms ({(double)count / sw.ElapsedMilliseconds:F2} split/ms)");
 
-        Console.WriteLine(" -> Writing tiles");
-        Console.WriteLine($" ?> Destination: {destPath}");
-        Console.WriteLine($" ?> Texture strategy: {textureStrategy}, Texture downscale: {textureDownscale:F3}, Texture quality: {textureQuality}, Overlap: {overlap}");
-
-        sw.Restart();
-
-        var ms = meshes.ToArray();
-        onTilesCounted?.Invoke(ms.Length);
-        var boundsMap = new ConcurrentDictionary<string, TileBounds>();
-        var progress = 0;
-        var lodName = Path.GetFileName(destPath);
-
-        Parallel.ForEach(ms, m =>
-        {
-            var n = Interlocked.Increment(ref progress);
-            m.DebugName = $"{lodName}-Mesh-{n}/{ms.Length}";
-
-            if (m is MeshT t)
-            {
-                t.TexturesStrategy = textureStrategy;
-                t.TextureDownscale = textureDownscale;
-                t.MaxTextureSize = maxTextureSize;
-                t.TextureQuality = textureQuality;
-                t.TextureFormat = textureFormat;
-                t.SingleMaterialPerPart = singleMaterialPerPart;
-            }
-
-            var tilePath = Path.Combine(destPath, $"{m.Name}.obj");
-            var tileStart = sw.ElapsedMilliseconds;
-            Console.WriteLine($" -> [{m.DebugName}] Writing Tile '{m.Name}' ({m.VertexCount}v, {m.FacesCount}f)");
-            m.WriteObj(tilePath);
-            Console.WriteLine($" ?> [{m.DebugName}] Done in {sw.ElapsedMilliseconds - tileStart}ms");
-
-            boundsMap[m.Name] = new TileBounds(m.Bounds, m.AverageEdgeLength, m.MaximumEdgeLength, m.FacesCount);
-            onTileWritten?.Invoke();
-        });
-
-        foreach (var kv in boundsMap)
-            tilesBounds.Add(kv.Key, kv.Value);
-
-        Console.WriteLine($" ?> {meshes.Count} tiles written in {sw.ElapsedMilliseconds}ms");
-
-        return tilesBounds;
+        return meshes.ToArray();
     }
 
     private static Box3 CreateGlobalSquareBounds(Box3 sourceBounds)
