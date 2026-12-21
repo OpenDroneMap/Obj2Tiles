@@ -31,6 +31,9 @@ public sealed class Options
     [Option('l', "lods", Required = false, HelpText = "How many levels of details", Default = 3)]
     public int LODs { get; set; }
 
+    [Option("lod-ratio", Required = false, HelpText = "The share of the triangles of a level of detail that the next coarser one keeps, above 0 and below 1. With --octree a level has 4 times fewer tiles than the one before it, so 0.25 gives tiles of about the same size at every level. If omitted, the levels are evenly spaced: 100 %, 75 %, 50 % and 25 % for 4 levels.", Default = null)]
+    public double? LodRatio { get; set; }
+
     [Option('m', "decimation-mode", Required = false, HelpText = "Decimation mode: Aggressive (max reduction, may distort UV seams), Standard (usually good results, may have distortions in certain cases), or Quality (best results but slower and less vertex reduction)", Default = DecimationMode.Standard)]
     public DecimationMode DecimationMode { get; set; } = DecimationMode.Standard;
 

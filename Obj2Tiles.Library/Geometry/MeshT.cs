@@ -61,6 +61,12 @@ public class MeshT : IMesh
     public int MaxTextureSize { get; set; } = 0;
 
     /// <summary>
+    /// The edge of an atlas of this mesh at most, in pixels, when repacking: the texels are scaled down until the charts fit,
+    /// whatever the size of the source texture. 0 keeps the texels of the source.
+    /// </summary>
+    public int MaxAtlasSize { get; set; }
+
+    /// <summary>
     /// Compress strategy only: true applies TextureDownscale on top of the MaxTextureSize-capped size
     /// (per-LOD semantics, as in repacking); false caps the downscaled size (tileset root tile).
     /// </summary>
@@ -1271,6 +1277,8 @@ public class MeshT : IMesh
         return new Size(Math.Max(1, (int)(source.Width * s)), Math.Max(1, (int)(source.Height * s)));
     }
 
+    private const double AtlasOccupancy = 0.85;
+
     private void BinPackTextures(string targetFolder, int materialIndex, IReadOnlyList<List<int>> clusters,
         Dictionary<Vertex2, int> newTextureVertices, ICollection<Task> tasks)
     {
@@ -1305,6 +1313,22 @@ public class MeshT : IMesh
 
         CalculateMaxMinAreaRect(clustersRects, effWidth, effHeight, Padding, out var maxWidth, out var maxHeight,
             out var textureArea);
+
+        // The bleed around the charts does not scale with them, so it takes more than one step.
+        for (var step = 0; MaxAtlasSize > 0 && step < 8; step++)
+        {
+            // Charts do not fill an atlas to the last pixel. A chart is cut out in whole pixels of the source and then scaled,
+            // which makes it up to two pixels longer than its size here.
+            var needed = Math.Max(Math.Sqrt(textureArea / AtlasOccupancy), Math.Max(maxWidth, maxHeight) + 2);
+            if (needed <= MaxAtlasSize)
+                break;
+
+            scale = Math.Clamp(scale * (float)(MaxAtlasSize / needed), float.Epsilon, 1.0f);
+            effWidth = Math.Max(1, (int)(textureWidth * scale));
+            effHeight = Math.Max(1, (int)(textureHeight * scale));
+            CalculateMaxMinAreaRect(clustersRects, effWidth, effHeight, Padding, out maxWidth, out maxHeight,
+                out textureArea);
+        }
 
         var edgeLength = Math.Max(Common.NextPowerOfTwo((int)Math.Sqrt(textureArea)), 32);
 
