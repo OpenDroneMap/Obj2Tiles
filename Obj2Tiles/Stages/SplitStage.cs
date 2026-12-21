@@ -274,7 +274,8 @@ public static partial class StagesFacade
         return tilesBounds;
     }
 
-    // A tile has an atlas for each of its materials, which together have the pixels of one texture of the size.
+    // The textures of a tile together have the pixels of one texture of the size. The repack knows how many textures it
+    // writes, so it sets the size of each from this (MeshT.TileTextureSize).
     private static void SetAtlasSize(MeshT mesh, int tileTextureSize)
     {
         if (tileTextureSize == 0)
@@ -283,12 +284,11 @@ public static partial class StagesFacade
         if (mesh.SingleMaterialPerPart)
             mesh.MaxTextureSize = mesh.MaxTextureSize > 0 ? Math.Min(mesh.MaxTextureSize, tileTextureSize) : tileTextureSize;
         else
-            mesh.MaxAtlasSize = TextureSizeFor(mesh.Faces.Select(face => face.MaterialIndex).Distinct().Count(), tileTextureSize);
+            mesh.TileTextureSize = tileTextureSize;
     }
 
     /// <summary>The edge, a power of two, of each of some textures that together have about the pixels of one of the given size.</summary>
-    internal static int TextureSizeFor(int textures, int size) =>
-        Math.Max(64, (int)Math.Pow(2, Math.Round(Math.Log2(size / Math.Sqrt(Math.Max(1, textures))))));
+    internal static int TextureSizeFor(int textures, int size) => MeshT.TextureSizeFor(textures, size);
 
     // The tiles of the model, or its whole mesh without a split. The mesh that is split and the meshes of the levels
     // above the tiles are reachable only from here, so they are not kept while the tiles are written.

@@ -51,24 +51,12 @@ public class MeshUtils
                 case "vt":
                     reader.Require(2, "numbers");
 
-                    var vtx = new Vertex2(reader.Number(1, "texture coordinate"),
-                        reader.Number(2, "texture coordinate"));
-
-                    // Wrap UV coordinates to [0, 1] range for mirroring/UDIM workflows (Issue #35).
-                    // Only wrap values that are meaningfully outside [0,1] - a genuine UDIM/mirror
-                    // offset. Exporters commonly emit tiny negative/>1 noise (e.g. -0.000001) right
-                    // at the UV boundary; wrapping THAT via Math.Floor sends it flying to the
-                    // opposite edge of the texture (-0.000001 -> 0.999999) instead of leaving it at
-                    // ~0 where it belongs, corrupting every downstream edge interpolation that
-                    // touches that vertex. Such noise gets clamped back to [0,1] instead.
-                    const double uvNoiseEpsilon = 1e-4;
-                    if (vtx.X < -uvNoiseEpsilon || vtx.X > 1 + uvNoiseEpsilon ||
-                        vtx.Y < -uvNoiseEpsilon || vtx.Y > 1 + uvNoiseEpsilon)
-                        vtx = new Vertex2(vtx.X - Math.Floor(vtx.X), vtx.Y - Math.Floor(vtx.Y));
-                    else if (vtx.X < 0 || vtx.X > 1 || vtx.Y < 0 || vtx.Y > 1)
-                        vtx = new Vertex2(Math.Clamp(vtx.X, 0, 1), Math.Clamp(vtx.Y, 0, 1));
-
-                    textureVertices.Add(vtx);
+                    // Coordinates outside 0 to 1 are kept as written (Issue #35): a texture repeats, and wrapping a
+                    // vertex on its own would send a face that crosses a repeat edge (0.9 to 1.1) back across the
+                    // whole texture, and give a face of whole repeats (0 to 3) one colour. The repack finds the
+                    // repeat of each chart, and the viewer repeats the texture.
+                    textureVertices.Add(new Vertex2(reader.Number(1, "texture coordinate"),
+                        reader.Number(2, "texture coordinate")));
                     break;
                 case "vn":
                     reader.Require(3, "numbers");

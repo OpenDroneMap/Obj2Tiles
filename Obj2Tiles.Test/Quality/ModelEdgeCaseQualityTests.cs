@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using Newtonsoft.Json.Linq;
 using NUnit.Framework;
 using Shouldly;
 
@@ -24,18 +25,20 @@ public class ModelEdgeCaseQualityTests
     private const int Cells = 20;
     private const int GridTriangles = 2 * Cells * Cells;
 
-    private static string Run(string caseId, QualityDataset dataset, int lods, int divisions)
+    private static string Run(string caseId, QualityDataset dataset, int lods, int divisions, int maxTextureSize = 0)
     {
         var args = new List<string> { "--lods", lods.ToString(CultureInfo.InvariantCulture),
             "--divisions", divisions.ToString(CultureInfo.InvariantCulture), "--local",
             "--texture-format", "Ktx2", "--ktx2-quality", "192", "--split-strategy", "VertexMedian" };
         if (divisions > 0)
             args.Add("--octree");
+        if (maxTextureSize > 0)
+            args.AddRange(["--max-texture-size", maxTextureSize.ToString(CultureInfo.InvariantCulture)]);
 
         var expected = new QualityExpectations
         {
             Lods = lods, Divisions = divisions, Octree = divisions > 0, Local = true,
-            TextureFormat = QualityTextureFormat.Ktx2
+            TextureFormat = QualityTextureFormat.Ktx2, MaxTextureSize = maxTextureSize
         };
 
         return CliQualityGateTests.RunValidateAndAssert(caseId, dataset, args, expected);
@@ -164,6 +167,75 @@ public class ModelEdgeCaseQualityTests
         coarse.ShouldBeLessThan(4 * columns * rows);
     }
 
+    // As an exporter writes a model with a repeated texture: 300 separate quads that each map the whole texture. They
+    // cannot be packed in an atlas the size of the texture, and the 128 pixel texture is written once, not 300 times.
+    [Test]
+    public void SeparateQuadsThatEachMapTheWholeTexture_areTiledWithOneTexture()
+    {
+        using var dataset = QualityDataset.Generated("repeated-texture",
+            new ObjBuilder().Line("mtllib model.mtl").Line("usemtl t").SeparateQuads(300).ToString(),
+            "newmtl t\nKd 1 1 1\nmap_Kd t.png\n", ("t.png", 128, 128));
+
+        var output = Run("repeated-texture", dataset, lods: 1, divisions: 1, maxTextureSize: 256);
+
+        // The split cuts the triangles on its planes, so there can be more than the 600 that were written.
+        TilesetInspector.TrianglesByMaterial(output, "LOD-0").Values.Sum().ShouldBeGreaterThanOrEqualTo(2 * 300);
+    }
+
+    // A quad whose texture coordinates run from 0 to 3, as a floor with a tiled texture: the coordinates stay as
+    // written, so the texture repeats three times, whichever tiles the quad is split into.
+    [Test]
+    public void TextureCoordinatesFromZeroToThree_areKeptThroughTheSplit()
+    {
+        using var dataset = QualityDataset.Generated("uv-0-to-3",
+            new ObjBuilder().Line("mtllib model.mtl").Line("usemtl t").Grid(0, textured: true, uvScale: 3).ToString(),
+            "newmtl t\nKd 1 1 1\nmap_Kd t.png\n", ("t.png", 64, 64));
+
+        var output = Run("uv-0-to-3", dataset, lods: 1, divisions: 1);
+
+        var (min, max) = TextureCoordinateRange(output, "LOD-0");
+        (max.U - min.U).ShouldBe(3, 0.01);
+        (max.V - min.V).ShouldBe(3, 0.01);
+    }
+
+    // The smallest and largest texture coordinate (TEXCOORD_0) of the tiles of one folder of a tileset directory.
+    private static ((double U, double V) Min, (double U, double V) Max) TextureCoordinateRange(string output, string levelFolder)
+    {
+        double minU = double.MaxValue, minV = double.MaxValue, maxU = double.MinValue, maxV = double.MinValue;
+
+        foreach (var file in Directory.GetFiles(Path.Combine(output, levelFolder), "*.b3dm"))
+        {
+            // The GLB is the part of the b3dm that starts with its magic (after the tables of the b3dm).
+            var data = File.ReadAllBytes(file);
+            var glb = Enumerable.Range(28, data.Length - 28)
+                .First(i => data[i] == 'g' && data[i + 1] == 'l' && data[i + 2] == 'T' && data[i + 3] == 'F');
+            var jsonLength = (int)BitConverter.ToUInt32(data, glb + 12);
+            var json = JObject.Parse(Encoding.UTF8.GetString(data, glb + 20, jsonLength));
+            var binStart = glb + 20 + jsonLength + 8;
+
+            foreach (var primitive in json["meshes"]!.SelectMany(m => m["primitives"]!))
+            {
+                var accessor = json["accessors"]![primitive["attributes"]!["TEXCOORD_0"]!.Value<int>()]!;
+                var view = json["bufferViews"]![accessor["bufferView"]!.Value<int>()]!;
+                accessor["componentType"]!.Value<int>().ShouldBe(5126, "float coordinates");
+
+                var stride = view["byteStride"]?.Value<int>() ?? 8;
+                var first = binStart + (view["byteOffset"]?.Value<int>() ?? 0) + (accessor["byteOffset"]?.Value<int>() ?? 0);
+                for (var i = 0; i < accessor["count"]!.Value<int>(); i++)
+                {
+                    double u = BitConverter.ToSingle(data, first + i * stride);
+                    double v = BitConverter.ToSingle(data, first + i * stride + 4);
+                    minU = Math.Min(minU, u);
+                    maxU = Math.Max(maxU, u);
+                    minV = Math.Min(minV, v);
+                    maxV = Math.Max(maxV, v);
+                }
+            }
+        }
+
+        return ((minU, minV), (maxU, maxV));
+    }
+
     private sealed class ObjBuilder
     {
         private readonly StringBuilder _obj = new();
@@ -177,7 +249,8 @@ public class ModelEdgeCaseQualityTests
         }
 
         // A flat grid of Cells x Cells quads (two triangles each) starting at x = x0.
-        public ObjBuilder Grid(double x0, bool textured, bool coloured = false)
+        // The texture coordinates run from 0 to uvScale.
+        public ObjBuilder Grid(double x0, bool textured, bool coloured = false, double uvScale = 1)
         {
             var first = _vertices + 1;
             var firstUv = _textureVertices + 1;
@@ -191,7 +264,7 @@ public class ModelEdgeCaseQualityTests
                 _obj.Append('\n');
 
                 if (textured)
-                    _obj.Append(FormattableString.Invariant($"vt {(double)i / Cells} {(double)j / Cells}\n"));
+                    _obj.Append(FormattableString.Invariant($"vt {uvScale * i / Cells} {uvScale * j / Cells}\n"));
             }
 
             _vertices += (Cells + 1) * (Cells + 1);
@@ -209,6 +282,23 @@ public class ModelEdgeCaseQualityTests
             {
                 _obj.Append($"f {Corner(i, j)} {Corner(i + 1, j)} {Corner(i + 1, j + 1)}\n");
                 _obj.Append($"f {Corner(i, j)} {Corner(i + 1, j + 1)} {Corner(i, j + 1)}\n");
+            }
+
+            return this;
+        }
+
+        // Quads (two triangles) in rows of 20, each with vertices of its own and texture coordinates from 0 to 1.
+        public ObjBuilder SeparateQuads(int count)
+        {
+            for (var q = 0; q < count; q++)
+            {
+                double x = 2 * (q % 20), y = 2 * (q / 20);
+                _obj.Append(FormattableString.Invariant(
+                    $"v {x} {y} 0\nv {x + 1} {y} 0\nv {x + 1} {y + 1} 0\nv {x} {y + 1} 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"));
+                var (v, t) = (_vertices + 1, _textureVertices + 1);
+                _obj.Append($"f {v}/{t} {v + 1}/{t + 1} {v + 2}/{t + 2}\nf {v}/{t} {v + 2}/{t + 2} {v + 3}/{t + 3}\n");
+                _vertices += 4;
+                _textureVertices += 4;
             }
 
             return this;

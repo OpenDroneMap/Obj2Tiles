@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using NUnit.Framework;
 using Obj2Tiles.Common;
 using Obj2Tiles.Library;
@@ -119,18 +120,19 @@ public class ObjParsingTests
         mesh.FacesCount.ShouldBe(3); // pentagon → 3 triangles via fan triangulation
     }
 
-    // --- UV coordinate wrapping (Fixed: Issue #35) ---
+    // --- UV coordinates outside 0 to 1 (Issue #35) ---
 
     [Test]
-    public void LoadMesh_NegativeUV_WrappedToUnitRange()
+    public void LoadMesh_UvOutsideUnitRange_KeptAsWritten()
     {
-        // Fixed: Issue #35 — negative UV coordinates now wrapped via modulo instead of throwing
+        // Issue #35: such a model loads, and its coordinates are the ones in the file (a texture repeats).
         var mesh = MeshUtils.LoadMesh(Path.Combine(TestDataPath, "triangle-uv-negative.obj"));
 
-        mesh.ShouldBeOfType<MeshT>();
-        mesh.VertexCount.ShouldBe(3);
-        mesh.FacesCount.ShouldBe(1);
-        // If we got here, UVs were wrapped instead of throwing
+        var textured = mesh.ShouldBeOfType<MeshT>();
+        textured.VertexCount.ShouldBe(3);
+        textured.FacesCount.ShouldBe(1);
+        textured.TextureVertices.Select(v => (v.X, v.Y)).ToArray()
+            .ShouldBe([(-0.5, 1.5), (2.3, -0.2), (0.5, 0.5)]);
     }
 
     // --- Line element skipping (Fixed: Issue #64) ---
