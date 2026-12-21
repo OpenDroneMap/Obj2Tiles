@@ -67,6 +67,16 @@ public class MeshT : IMesh
     public int MaxAtlasSize { get; set; }
 
     /// <summary>
+    /// The size of one texture that all the textures of this tile together have the pixels of, when repacking; 0 for no
+    /// such budget. The repack sets <see cref="MaxAtlasSize"/> from it once it knows how many textures it writes.
+    /// </summary>
+    public int TileTextureSize { get; set; }
+
+    /// <summary>The edge, a power of two, of each of some textures that together have about the pixels of one of the given size.</summary>
+    public static int TextureSizeFor(int textures, int size) =>
+        Math.Max(64, (int)Math.Pow(2, Math.Round(Math.Log2(size / Math.Sqrt(Math.Max(1, textures))))));
+
+    /// <summary>
     /// Compress strategy only: true applies TextureDownscale on top of the MaxTextureSize-capped size
     /// (per-LOD semantics, as in repacking); false caps the downscaled size (tileset root tile).
     /// </summary>
@@ -514,6 +524,52 @@ public class MeshT : IMesh
 
         var canonicalIndex = GetCanonicalPositionIndices();
 
+        // First every material is looked at, then any is written: how many textures the tile writes sets the size of each.
+        // A material with a texture or a normal map has its charts kept here, for the second pass.
+        var charts = new List<List<int>>?[facesByMaterial.Count];
+        var usesSource = new bool[facesByMaterial.Count];
+        var packedMaterials = 0;
+        var sources = new HashSet<string>(StringComparer.Ordinal);
+
+        for (var m = 0; m < facesByMaterial.Count; m++)
+        {
+            var material = _materials[m];
+            var facesIndexes = facesByMaterial[m];
+
+            if (facesIndexes.Count == 0 || (material.Texture == null && material.NormalMap == null))
+                continue;
+
+            var edgesMapper = GetEdgesMapper(facesIndexes, canonicalIndex);
+            var facesMapper = GetFacesMapper(edgesMapper);
+            var clusters = GetFacesClusters(facesIndexes, facesMapper);
+
+            // Sort clusters by count (improves packing density, could be removed if we notice a bottleneck)
+            clusters.Sort((a, b) => b.Count.CompareTo(a.Count));
+
+            charts[m] = clusters;
+
+            // Charts that together are larger than the texture, or that need more than one repeat of it, cannot be
+            // packed into atlases that are not larger than the texture itself: the texture is used as it is instead.
+            var chartBoxes = clusters.Select(GetClusterRect).ToArray();
+            var coverage = chartBoxes.Sum(box => (double)box.Width * box.Height);
+            var crossingCharts = chartBoxes.Count(CrossesCell);
+
+            if (coverage > 1.0 || crossingCharts > 0)
+            {
+                usesSource[m] = true;
+                sources.Add(SourceTextureOf(material));
+                Console.WriteLine($" -> [{DebugName}] Material '{material.Name}' uses its source texture: UV coverage {coverage.ToString("0.##", CultureInfo.InvariantCulture)}, {crossingCharts} chart(s) cross a texture repeat");
+            }
+            else
+                packedMaterials++;
+        }
+
+        // Materials that share a source texture write it once, so they count once.
+        if (TileTextureSize > 0)
+            MaxAtlasSize = TextureSizeFor(packedMaterials + sources.Count, TileTextureSize);
+
+        var writtenSources = new Dictionary<(bool IsNormalMap, string Path), string>();
+
         for (var m = 0; m < facesByMaterial.Count; m++)
         {
             var material = _materials[m];
@@ -524,20 +580,24 @@ public class MeshT : IMesh
 
             // A material without texture has no atlas: its faces keep their texture coordinates, which must
             // move to the new list as the coordinates of the packed faces do.
-            if (material.Texture == null && material.NormalMap == null)
+            if (charts[m] is not { } clusters)
             {
                 KeepTextureVertices(facesIndexes, newTextureVertices);
                 continue;
             }
 
-            var edgesMapper = GetEdgesMapper(facesIndexes, canonicalIndex);
-            var facesMapper = GetFacesMapper(edgesMapper);
-            var clusters = GetFacesClusters(facesIndexes, facesMapper);
+            if (!usesSource[m])
+            {
+                BinPackTextures(targetFolder, m, clusters, newTextureVertices, tasks);
+                continue;
+            }
 
-            // Sort clusters by count (improves packing density, could be removed if we notice a bottleneck)
-            clusters.Sort((a, b) => b.Count.CompareTo(a.Count));
+            KeepTextureVertices(facesIndexes, newTextureVertices);
 
-            BinPackTextures(targetFolder, m, clusters, newTextureVertices, tasks);
+            if (material.Texture != null)
+                material.Texture = WriteSourceTexture(targetFolder, m, material.Texture, false, writtenSources, tasks);
+            if (material.NormalMap != null)
+                material.NormalMap = WriteSourceTexture(targetFolder, m, material.NormalMap, true, writtenSources, tasks);
         }
 
         _textureVertices = [.. newTextureVertices.InIndexOrder()];
@@ -564,6 +624,61 @@ public class MeshT : IMesh
             face.TextureIndexB = newTextureVertices.AddIndex(_textureVertices[face.TextureIndexB]);
             face.TextureIndexC = newTextureVertices.AddIndex(_textureVertices[face.TextureIndexC]);
         }
+    }
+
+    // The texture that decides how a material is written: its colour texture, else its normal map.
+    private static string SourceTextureOf(Material material) => material.Texture ?? material.NormalMap!;
+
+    /// <summary>
+    /// Writes the texture at <paramref name="sourcePath"/> for a material that uses it as it is, at the size an atlas of
+    /// it would have, and returns the name of the file. The first material to use a source writes it; the others get
+    /// the name of that file. Not the cached image: it is shared, so the file is made from a copy of it.
+    /// </summary>
+    private string WriteSourceTexture(string targetFolder, int materialIndex, string sourcePath, bool isNormalMap,
+        Dictionary<(bool IsNormalMap, string Path), string> written, ICollection<Task> tasks)
+    {
+        if (written.TryGetValue((isNormalMap, sourcePath), out var fileName))
+            return fileName;
+
+        fileName = $"{Name}-texture-{(isNormalMap ? "normal" : "diffuse")}-{materialIndex}{AtlasExtension(sourcePath, isNormalMap)}";
+        written[(isNormalMap, sourcePath)] = fileName;
+
+        var source = isNormalMap ? TexturesCache.GetNormalMap(sourcePath) : TexturesCache.GetTexture(sourcePath);
+        var size = SourceTextureSize(source.Width, source.Height);
+
+        // A block without padding is a new image at the size, without the metadata of the source.
+        var image = BuildPaddedBlock(source, new Rectangle(0, 0, source.Width, source.Height), 0, size.Width, size.Height);
+        var path = Path.Combine(targetFolder, fileName);
+
+        var save = new Task(() =>
+        {
+            SaveAtlas(image, path, isNormalMap);
+            image.Dispose();
+        }, TaskCreationOptions.LongRunning);
+
+        tasks.Add(save);
+        save.Start();
+
+        return fileName;
+    }
+
+    /// <summary>
+    /// The size a texture is written at when it is used as it is: scaled as the charts of an atlas of it are, and then
+    /// brought down so that its longest side is MaxAtlasSize at most.
+    /// </summary>
+    private Size SourceTextureSize(int textureWidth, int textureHeight)
+    {
+        var scale = BaseScale(textureWidth, textureHeight);
+        var width = Math.Max(1, (int)(textureWidth * scale));
+        var height = Math.Max(1, (int)(textureHeight * scale));
+
+        var longest = Math.Max(width, height);
+        if (MaxAtlasSize <= 0 || longest <= MaxAtlasSize)
+            return new Size(width, height);
+
+        int Shrunk(int side) => side == longest ? MaxAtlasSize : Math.Max(1, (int)((long)side * MaxAtlasSize / longest));
+
+        return new Size(Shrunk(width), Shrunk(height));
     }
 
     // Exporters (Blender in particular) commonly emit a separate position vertex per
@@ -634,6 +749,45 @@ public class MeshT : IMesh
             NaturalHeight = naturalHeight;
             Padding = padding;
             EffectivePadding = padding;
+        }
+    }
+
+    /// <summary>
+    /// The source textures resampled to the size of one repeat in the blocks of the charts that cross a repeat, kept
+    /// for one atlas. Every chart of an atlas has the texel density of its source times the same scale, so one repeat
+    /// has the same size in all of them: the size comes from that scale and the source, not from the rounded size of
+    /// each block, which differs by a fraction of a pixel from chart to chart and would make a full copy of the source
+    /// for nearly every chart. A part can hold thousands of such charts on the same texture, so there is at most one
+    /// copy per source (and normal map) per atlas. A size equal to the source is the cached source itself: it is
+    /// shared and only read here, so it is neither copied nor disposed.
+    /// </summary>
+    /// <param name="scale">Atlas pixels per source pixel, the same for every chart of the atlas.</param>
+    private sealed class ResampledRepeats(double scale) : IDisposable
+    {
+        private readonly Dictionary<Image<Rgba32>, Image<Rgba32>> _resized = new(ReferenceEqualityComparer.Instance);
+
+        public Image<Rgba32> Get(Image<Rgba32> source)
+        {
+            // Never more than the source holds.
+            var width = Math.Clamp((int)Math.Round(source.Width * scale), 1, source.Width);
+            var height = Math.Clamp((int)Math.Round(source.Height * scale), 1, source.Height);
+            if (width == source.Width && height == source.Height)
+                return source;
+
+            if (!_resized.TryGetValue(source, out var resized))
+            {
+                resized = source.Clone(context => context.Resize(width, height));
+                _resized.Add(source, resized);
+            }
+
+            return resized;
+        }
+
+        public void Dispose()
+        {
+            foreach (var resized in _resized.Values)
+                resized.Dispose();
+            _resized.Clear();
         }
     }
 
@@ -935,6 +1089,14 @@ public class MeshT : IMesh
                 ? $" (target {targetDensity:F1} px/uv, scale {chartScale:F3}, {binarySearchAttempts} bin-search attempts)"
                 : string.Empty));
 
+        var bakedCharts = charts.Count(chart => (chart.DiffuseTexture != null || chart.NormalTexture != null) &&
+                                                CrossesCell(chart.UvBounds));
+        if (bakedCharts > 0)
+        {
+            Console.WriteLine(
+                $" -> [{DebugName}] Single atlas: baked {bakedCharts} chart(s) that cross a texture repeat");
+        }
+
         var subPixelCharts = 0;
         string? worstChart = null;
         var worstChartSize = double.MaxValue;
@@ -967,6 +1129,8 @@ public class MeshT : IMesh
         using var normalAtlas = hasNormalMap
             ? new Image<Rgba32>(atlasEdge, atlasEdge, new Rgba32(128, 128, 255, 255))
             : null;
+        // A chart's size is its box times its source size times these two factors, see naturalWidth above.
+        using var repeats = new ResampledRepeats(targetDensity * chartScale);
         var newTextureVertices = new Dictionary<Vertex2, int>(_textureVertices.Count);
 
         foreach (var chart in charts)
@@ -977,7 +1141,7 @@ public class MeshT : IMesh
             int scaledHeight = (chart.Rotated ? chart.PackedRectangle.Width : chart.PackedRectangle.Height) -
                                2 * padding;
 
-            using (var block = BuildBaseColorBlock(chart, padding, scaledWidth, scaledHeight))
+            using (var block = BuildBaseColorBlock(chart, padding, scaledWidth, scaledHeight, repeats))
             {
                 if (chart.Rotated) block.Mutate(context => context.Rotate(RotateMode.Rotate90));
 
@@ -988,7 +1152,7 @@ public class MeshT : IMesh
 
             if (normalAtlas != null)
             {
-                using var block = BuildNormalBlock(chart, padding, scaledWidth, scaledHeight);
+                using var block = BuildNormalBlock(chart, padding, scaledWidth, scaledHeight, repeats);
                 if (chart.Rotated) block.Mutate(context => context.Rotate(RotateMode.Rotate90));
 
                 normalAtlas.Mutate(context =>
@@ -1080,7 +1244,8 @@ public class MeshT : IMesh
     /// Builds a padded base-color tile for <paramref name="chart"/>.
     /// </summary>
     /// <remarks>Returns a solid white block when no diffuse texture exists.</remarks>
-    private Image<Rgba32> BuildBaseColorBlock(SingleAtlasChart chart, int padding, int scaledWidth, int scaledHeight)
+    private Image<Rgba32> BuildBaseColorBlock(SingleAtlasChart chart, int padding, int scaledWidth,
+        int scaledHeight, ResampledRepeats repeats)
     {
         if (chart.DiffuseTexture == null)
         {
@@ -1090,9 +1255,7 @@ public class MeshT : IMesh
                 new Rgba32(255, 255, 255, 255));
         }
 
-        var sourceRectangle = GetSourceRectangle(
-            chart.UvBounds, chart.DiffuseTexture.Width, chart.DiffuseTexture.Height);
-        return BuildPaddedBlock(chart.DiffuseTexture, sourceRectangle, padding, scaledWidth, scaledHeight);
+        return BuildChartBlock(chart.DiffuseTexture, chart.UvBounds, padding, scaledWidth, scaledHeight, repeats);
     }
 
     /// <summary>
@@ -1100,7 +1263,7 @@ public class MeshT : IMesh
     /// </summary>
     /// <remarks>Returns a flat tangent-space normal block when no normal map exists.</remarks>
     private static Image<Rgba32> BuildNormalBlock(SingleAtlasChart chart, int padding, int scaledWidth,
-        int scaledHeight)
+        int scaledHeight, ResampledRepeats repeats)
     {
         if (chart.NormalTexture == null)
         {
@@ -1110,10 +1273,72 @@ public class MeshT : IMesh
                 new Rgba32(128, 128, 255, 255));
         }
 
-        var sourceRectangle = GetSourceRectangle(
-            chart.UvBounds, chart.NormalTexture.Width, chart.NormalTexture.Height);
+        return BuildChartBlock(chart.NormalTexture, chart.UvBounds, padding, scaledWidth, scaledHeight, repeats);
+    }
 
-        return BuildPaddedBlock(chart.NormalTexture, sourceRectangle, padding, scaledWidth, scaledHeight);
+    /// <summary>
+    /// Builds the padded block of one chart from one source texture. A chart inside one repeat of the texture is cut
+    /// from it; a chart that crosses a repeat edge cannot be cut from one, so it is baked from the repeated texture.
+    /// </summary>
+    private static Image<Rgba32> BuildChartBlock(Image<Rgba32> source, RectangleF uvBounds, int padding,
+        int scaledWidth, int scaledHeight, ResampledRepeats repeats)
+    {
+        if (CrossesCell(uvBounds))
+            return BuildBakedBlock(source, uvBounds, padding, scaledWidth, scaledHeight, repeats);
+
+        var sourceRectangle = GetSourceRectangle(uvBounds, source.Width, source.Height);
+        return BuildPaddedBlock(source, sourceRectangle, padding, scaledWidth, scaledHeight);
+    }
+
+    /// <summary>
+    /// Writes a chart that spans several repeats of the texture: the texel for chart coordinate (u, v) is the source
+    /// texel at (u - floor(u), v - floor(v)). The source is resampled to the scale of the atlas (once per source for the
+    /// whole atlas, see <see cref="ResampledRepeats"/>), so shrinking is filtered, and each block texel then reads the
+    /// resampled source at its own wrapped position. The block is never built at the size of the box times the source
+    /// (a box can be hundreds of repeats wide), and the position is computed per texel from the box edge, so the
+    /// repeats do not drift by whole pixels.
+    /// </summary>
+    private static Image<Rgba32> BuildBakedBlock(Image<Rgba32> source, RectangleF uvBounds, int padding,
+        int scaledW, int scaledH, ResampledRepeats repeats)
+    {
+        double boxWidth = Math.Max(uvBounds.Width, double.Epsilon);
+        double boxHeight = Math.Max(uvBounds.Height, double.Epsilon);
+        double left = uvBounds.Left;
+        double top = uvBounds.Top + (double)uvBounds.Height;
+
+        // One repeat of the texture at the pixel density of the atlas. Each block is rounded to whole pixels on its
+        // own, so its density can differ slightly from the repeat's: the position below is a fraction of a repeat, so
+        // it reads the right texel at any repeat size.
+        var repeat = repeats.Get(source);
+        var repeatWidth = repeat.Width;
+        var repeatHeight = repeat.Height;
+
+        // Column and row of the resampled source for every block column and row.
+        var columns = new int[scaledW];
+        for (var x = 0; x < scaledW; x++)
+        {
+            var u = left + (x + 0.5) / scaledW * boxWidth;
+            columns[x] = Math.Clamp((int)Math.Floor((u - Math.Floor(u)) * repeatWidth), 0, repeatWidth - 1);
+        }
+
+        var interior = new Image<Rgba32>(scaledW, scaledH);
+        repeat.ProcessPixelRows(interior, (repeatAccessor, interiorAccessor) =>
+        {
+            for (var y = 0; y < scaledH; y++)
+            {
+                // Image rows run top-down, V runs bottom-up.
+                var v = top - (y + 0.5) / scaledH * boxHeight;
+                var row = Math.Clamp((int)Math.Floor((1.0 - (v - Math.Floor(v))) * repeatHeight), 0,
+                    repeatHeight - 1);
+                var repeatRow = repeatAccessor.GetRowSpan(row);
+                var interiorRow = interiorAccessor.GetRowSpan(y);
+                for (var x = 0; x < scaledW; x++)
+                    interiorRow[x] = repeatRow[columns[x]];
+            }
+        });
+
+        using (interior)
+            return AddBleedRing(interior, padding);
     }
 
     /// <summary>
@@ -1127,8 +1352,7 @@ public class MeshT : IMesh
         var u1 = u0 + uvBounds.Width;
         var v1 = v0 + uvBounds.Height;
 
-        var tileU = (int)Math.Floor(u0 + 1e-4);
-        var tileV = (int)Math.Floor(v0 + 1e-4);
+        var (tileU, tileV) = CellOf(uvBounds);
 
         var u0Fraction = Math.Clamp(u0 - tileU, 0.0, 1.0);
         var v0Fraction = Math.Clamp(v0 - tileV, 0.0, 1.0);
@@ -1279,6 +1503,52 @@ public class MeshT : IMesh
 
     private const double AtlasOccupancy = 0.85;
 
+    // Exporters write coordinates a hair inside or outside the edge of a repeat of a texture; this much of that is noise.
+    private const double CellTolerance = 1e-4;
+
+    /// <summary>
+    /// The repeat of the texture that a chart is cut from: the one its lower-left corner is in. Texture coordinates
+    /// are kept as written, and a texture repeats, so 2.2 to 2.6 is the texels 0.2 to 0.6 of the texture.
+    /// </summary>
+    private static (int U, int V) CellOf(RectangleF chartBox) =>
+        ((int)Math.Floor(chartBox.Left + CellTolerance), (int)Math.Floor(chartBox.Top + CellTolerance));
+
+    /// <summary>True when a chart needs more than one repeat of the texture (0.9 to 1.1), so it cannot be cut out of one.</summary>
+    private static bool CrossesCell(RectangleF chartBox)
+    {
+        var (cellU, cellV) = CellOf(chartBox);
+        return LastCellOf(chartBox.Left, chartBox.Width) != cellU
+               || LastCellOf(chartBox.Top, chartBox.Height) != cellV;
+    }
+
+    /// <summary>
+    /// The repeat of the texture that the far edge of a chart is in, on one axis. It is never before the repeat of the
+    /// near edge: a chart narrower than the tolerance on a whole number (a face whose coordinates are all 0, 0, as
+    /// faces without texture coordinates get) is in that one repeat and does not cross it.
+    /// </summary>
+    private static double LastCellOf(float start, float size) =>
+        Math.Floor(Math.Max((double)start + size - CellTolerance, start + CellTolerance));
+
+    /// <summary>
+    /// The scale a texture of the given size is written at before the charts are fitted to an atlas: TextureDownscale,
+    /// on top of the scale that brings its longest side down to MaxTextureSize. The cap bounds the LOD-0 baseline
+    /// (min(source, MaxTextureSize)); the per-LOD --lod-texture-scale factor then multiplies that capped resolution.
+    /// 0 disables the cap.
+    /// </summary>
+    private float BaseScale(int textureWidth, int textureHeight)
+    {
+        var scale = Math.Clamp(TextureDownscale, float.Epsilon, 1.0f);
+
+        if (MaxTextureSize > 0)
+        {
+            var longest = Math.Max(textureWidth, textureHeight);
+            if (longest > MaxTextureSize)
+                scale = Math.Clamp(scale * (MaxTextureSize / (float)longest), float.Epsilon, 1.0f);
+        }
+
+        return scale;
+    }
+
     private void BinPackTextures(string targetFolder, int materialIndex, IReadOnlyList<List<int>> clusters,
         Dictionary<Vertex2, int> newTextureVertices, ICollection<Task> tasks)
     {
@@ -1289,22 +1559,16 @@ public class MeshT : IMesh
 
         if (material.Texture == null && material.NormalMap == null) return;
 
+        // A copy made at an overflow is named after the material, not after the copy before it.
+        var originalName = material.Name;
+
         var texture = material.Texture != null ? TexturesCache.GetTexture(material.Texture) : null;
         var normalMap = material.NormalMap != null ? TexturesCache.GetNormalMap(material.NormalMap) : null;
 
         int textureWidth = material.Texture != null ? texture!.Width : normalMap!.Width;
         int textureHeight = material.Texture != null ? texture!.Height : normalMap!.Height;
 
-        float scale = Math.Clamp(TextureDownscale, float.Epsilon, 1.0f);
-
-        // The cap bounds the LOD-0 baseline (min(source, MaxTextureSize)); the per-LOD
-        // --lod-texture-scale factor then multiplies that capped resolution. 0 disables the cap.
-        if (MaxTextureSize > 0)
-        {
-            int maxSrcDim = Math.Max(textureWidth, textureHeight);
-            if (maxSrcDim > MaxTextureSize)
-                scale = Math.Clamp(scale * (MaxTextureSize / (float)maxSrcDim), float.Epsilon, 1.0f);
-        }
+        var scale = BaseScale(textureWidth, textureHeight);
 
         int effWidth  = Math.Max(1, (int)(textureWidth  * scale));
         int effHeight = Math.Max(1, (int)(textureHeight * scale));
@@ -1376,17 +1640,10 @@ public class MeshT : IMesh
             double u1 = u0 + clusterBoundary.Width;
             double v1 = v0 + clusterBoundary.Height;
 
-            // ---- UDIM tile localization ----
-            // Determine which UDIM tile this cluster belongs to.
-            int tileU = (int)Math.Floor(u0 + 1e-4);
-            int tileV = (int)Math.Floor(v0 + 1e-4);
-
-            // If a cluster spans multiple tiles, consider splitting by tile;
-            // for now we just clamp to this tile (assert/log to catch it).
-            if (Math.Floor(u1 - 1e-4) != tileU || Math.Floor(v1 - 1e-4) != tileV)
-            {
-                Debug.WriteLine($"[UDIM] Cluster spans multiple tiles: U[{u0},{u1}] V[{v0},{v1}]");
-            }
+            // ---- Repeat of the texture ----
+            // A chart is cut from the repeat of the texture it is in. One that crosses the edge of a repeat never gets
+            // here: the material then uses its source texture (see TrimTextures).
+            var (tileU, tileV) = CellOf(clusterBoundary);
 
             // Fractional (tile-local) UVs in [0,1]
             double u0f = Math.Clamp(u0 - tileU, 0.0, 1.0);
@@ -1419,9 +1676,9 @@ public class MeshT : IMesh
             if (packRect.Width == 0)
             {
                 textureFileName = material.Texture != null
-                    ? $"{Name}-texture-diffuse-{materialIndex}-{material.Name}{AtlasExtension(material.Texture, false)}" : null;
+                    ? $"{Name}-texture-diffuse-{materialIndex}{AtlasExtension(material.Texture, false)}" : null;
                 normalMapFileName = material.NormalMap != null
-                    ? $"{Name}-texture-normal-{materialIndex}-{material.Name}{AtlasExtension(material.NormalMap, true)}" : null;
+                    ? $"{Name}-texture-normal-{materialIndex}{AtlasExtension(material.NormalMap, true)}" : null;
 
                 if (material.Texture != null) {
                     newPathTexture = Path.Combine(targetFolder, textureFileName!);
@@ -1443,7 +1700,7 @@ public class MeshT : IMesh
 
                 // avoid name collision, clone material
                 count++;
-                material = new Material(material.Name + "-" + count, textureFileName, normalMapFileName,
+                material = new Material($"{originalName}-{count}", textureFileName, normalMapFileName,
                     material.AmbientColor, material.DiffuseColor, material.SpecularColor,
                     material.SpecularExponent, material.Dissolve, material.IlluminationModel);
                 _materials.Add(material);
@@ -1523,13 +1780,13 @@ public class MeshT : IMesh
         // ---------- saving ----------
         if (material.Texture != null)
         {
-            textureFileName = $"{Name}-texture-diffuse-{materialIndex}-{material.Name}{AtlasExtension(material.Texture, false)}";
+            textureFileName = $"{Name}-texture-diffuse-{materialIndex}{AtlasExtension(material.Texture, false)}";
             newPathTexture = Path.Combine(targetFolder, textureFileName);
         }
 
         if (material.NormalMap != null)
         {
-            normalMapFileName = $"{Name}-texture-normal-{materialIndex}-{material.Name}{AtlasExtension(material.NormalMap, true)}";
+            normalMapFileName = $"{Name}-texture-normal-{materialIndex}{AtlasExtension(material.NormalMap, true)}";
             newPathNormalMap = Path.Combine(targetFolder, normalMapFileName);
         }
 
@@ -2111,6 +2368,15 @@ public class MeshT : IMesh
             interior.Mutate(ctx => ctx.Resize(scaledW, scaledH));
 
         // Step 3: add the bleed ring from the (now resized) interior edge pixels.
+        return AddBleedRing(interior, padding);
+    }
+
+    // Surrounds the image with a padding-wide ring made by repeating its edge pixels. The image itself ends up at
+    // [padding, padding + width) in the returned block.
+    private static Image<Rgba32> AddBleedRing(Image<Rgba32> interior, int padding)
+    {
+        int scaledW = interior.Width;
+        int scaledH = interior.Height;
         var block = new Image<Rgba32>(scaledW + 2 * padding, scaledH + 2 * padding);
         interior.ProcessPixelRows(block, (intAcc, blockAcc) =>
         {
